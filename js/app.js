@@ -127,7 +127,7 @@
         ? `<div class="work"><section class="map" aria-label="全体図"><header><label for="view" class="sub">全体図</label><select id="view">${[...TF.templates, { id: 'flow', name: 'カードの並び順' }].map(t => `<option value="${t.id}"${t.id === TF.viewOf(ticket) ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></header><div id="scroll"><div id="canvas"></div></div></section>
           <div><div id="cards">${ticket.cards.map(cardHtml).join('')}</div><div class="row add"><button class="solid" data-act="add">カードを追加</button><button data-act="template">テンプレートを追加</button></div></div></div>`
         : `<section class="start"><h2>どう考える？</h2><p class="sub">選ぶとカードが並びます。後から自由に増減できます。</p>${templateList()}<p style="margin-top:14px"><button class="quiet" data-act="add">カードを1枚ずつ選ぶ</button></p></section>`}
-      <div class="row foot"><button data-act="${ticket.doneAt ? 'reopen' : 'done'}">${ticket.doneAt ? '進行中に戻す' : '完了にする'}</button><button data-act="copy">文章としてコピー</button><button class="quiet" data-act="delete">チケットを削除</button></div>`;
+      <div class="row foot"><button data-act="${ticket.doneAt ? 'reopen' : 'done'}">${ticket.doneAt ? '進行中に戻す' : '完了にする'}</button>${ticket.cards.length ? '<button data-act="export-menu">書き出す</button>' : ''}<button data-act="copy">文章としてコピー</button><button class="quiet" data-act="delete">チケットを削除</button></div>`;
     main.querySelectorAll('textarea').forEach(fit);
     paintNumbers();
     mapSize.disconnect();
@@ -165,15 +165,7 @@
     g.innerHTML = edges.map(([from, to, mode, look = '']) => {
       const a = box(from), b = box(to);
       if (!a || !b) return '';
-      let d;
-      if (mode === 'v') {
-        const down = b.y > a.y, y1 = down ? a.b : a.t, y2 = down ? b.t - 2 : b.b + 2, m = (y1 + y2) / 2;
-        d = `M${a.x} ${y1}C${a.x} ${m} ${b.x} ${m} ${b.x} ${y2}`;
-      } else if (mode === 'h') {
-        const right = b.x > a.x, x1 = right ? a.r : a.l, x2 = right ? b.l - 2 : b.r + 2, m = (x1 + x2) / 2;
-        d = `M${x1 + (look === 'both' ? 2 : 0)} ${a.y}C${m} ${a.y} ${m} ${b.y} ${x2} ${b.y}`;
-      } else if (mode === 'step') d = `M${a.l + 9} ${a.b}V${b.y}H${b.l - 2}`;
-      else d = b.y > a.y ? `M${a.r} ${a.y}Q${b.x} ${a.y} ${b.x} ${b.t - 2}` : `M${a.x} ${a.t}Q${a.x} ${b.y} ${b.l - 2} ${b.y}`;
+      const d = TF.edgePath(a, b, mode, look);
       const tip = `url(#tip${look === 'bad' ? 'bad' : ''})`;
       return `<path class="${look}" d="${d}"${look === 'plain' ? '' : ` marker-end="${tip}"`}${look === 'both' ? ` marker-start="${tip}"` : ''}/>`;
     }).join('');
@@ -213,7 +205,46 @@
     if (cards.length > 1) toast(`${cards.length}枚のカードを並べました`, () => change(id, t => { t.view = before; t.cards = t.cards.filter(c => !added.has(c.id) || TF.filled(c.text)); }));
   }
 
+  // ---- 書き出し ----
+  // 埋め込み表示では保存できる拡張子が限られるので、中身が同じで開ける形に替える
+  const formats = {
+    pdf: { name: 'PDF', about: '共有や印刷に。図とカードの全文', ext: 'pdf', short: true, make: TF.toPdf },
+    html: { name: 'HTML', about: 'ブラウザで開ける1つのファイル', ext: 'html', short: true, make: TF.toHtml },
+    drawio: { name: 'draw.io', about: '図を後から編集したいときに', ext: embedded ? 'drawio.svg' : 'drawio', make: embedded ? TF.toDrawioSvg : TF.toDrawio },
+    mermaid: { name: 'Mermaid', about: 'GitHubやNotionに貼る図のコード', ext: embedded ? 'md' : 'mmd', make: embedded ? TF.toMermaidMd : TF.toMermaid },
+  };
+  async function saveFile(filename, data) {
+    if (embedded) {
+      const downloads = await window.claude.use?.('downloads');
+      if (!downloads) throw new Error('この画面ではファイルを保存できません。ブラウザで開き直してください');
+      try { await downloads.save({ filename, data }); return true; } catch (e) {
+        if (e.code === 'declined') return false;
+        throw new Error(e.code === 'rate_limited' ? '保存の確認画面が開いています。少し待ってからやり直してください' : 'この画面ではファイルを保存できませんでした');
+      }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: 'text/plain;charset=utf-8' }));
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    return true;
+  }
+  let exporting = false;
+  async function exportAs(key) {
+    if (exporting) return;
+    exporting = true;
+    const f = formats[key], t = ticket;
+    dialog.close();
+    try {
+      toast(`${f.name}を作っています`);
+      const saved = await saveFile(`${TF.fileName(t)}.${f.ext}`, await f.make(t, TF.measure(t, f.short)));
+      toast(saved ? `${f.name}を書き出しました` : '保存を取りやめました');
+    } catch (e) { toast(e.message || '書き出せませんでした'); } finally { exporting = false; }
+  }
+
   const actions = {
+    'export-menu': () => openDialog('書き出す', `<ul class="templates">${Object.entries(formats).map(([k, f]) => `<li><button data-export="${k}"><b>${f.name}</b><span class="sub">${f.about}</span></button></li>`).join('')}</ul><p style="margin-top:14px"><button class="quiet" data-act="copy-mermaid">Mermaidのコードをコピー</button></p>`),
+    'copy-mermaid'() { dialog.close(); copy(TF.toMermaid(ticket, TF.measure(ticket)), 'Mermaidのコードをコピーしました'); },
     add: () => openDialog('カードを追加', TF.groups.map(g => `<h3>${esc(g.name)}</h3><div class="types">${g.types.map(t => `<button data-type="${t.id}">${esc(t.name)}</button>`).join('')}</div>`).join('')),
     template: () => openDialog('テンプレートを追加', `<p class="sub" style="margin-bottom:14px">今あるカードは残し、足りないカードだけを加えます。</p>${templateList()}`),
     close: () => dialog.close(),
@@ -239,7 +270,8 @@
     if (d.child) {
       const p = ticket.cards.find(c => c.id === d.child);
       addCards([{ ...TF.newCard(TF.childType(p)), parent: p.id }]);
-    } else if (d.node) reveal(d.node);
+    } else if (d.export) exportAs(d.export);
+    else if (d.node) reveal(d.node);
     else if (d.template) addCards(TF.missingCards(ticket, TF.templates.find(t => t.id === d.template)), d.template);
     else if (d.type) addCards([TF.newCard(d.type)]);
     else if (d.del) {

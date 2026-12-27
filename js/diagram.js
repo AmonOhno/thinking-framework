@@ -135,5 +135,19 @@
     return { html: html + (rest.length ? `<div class="rest"><p>そのほか</p>${rest.map(c => node(c)).join('')}</div>` : ''), edges };
   }
 
-  Object.assign(TF, { diagram, viewOf, views: Object.keys(views) });
+  // a と b は { l, r, t, b, x, y }（x, y は中心）
+  function edgePath(a, b, mode, look) {
+    if (mode === 'v') {
+      const down = b.y > a.y, y1 = down ? a.b : a.t, y2 = down ? b.t - 2 : b.b + 2, m = (y1 + y2) / 2;
+      return `M${a.x} ${y1}C${a.x} ${m} ${b.x} ${m} ${b.x} ${y2}`;
+    }
+    if (mode === 'h') {
+      const right = b.x > a.x, x1 = right ? a.r : a.l, x2 = right ? b.l - 2 : b.r + 2, m = (x1 + x2) / 2;
+      return `M${x1 + (look === 'both' ? 2 : 0)} ${a.y}C${m} ${a.y} ${m} ${b.y} ${x2} ${b.y}`;
+    }
+    if (mode === 'step') return `M${a.l + 9} ${a.b}V${b.y}H${b.l - 2}`;
+    return b.y > a.y ? `M${a.r} ${a.y}Q${b.x} ${a.y} ${b.x} ${b.t - 2}` : `M${a.x} ${a.t}Q${a.x} ${b.y} ${b.l - 2} ${b.y}`;
+  }
+
+  Object.assign(TF, { diagram, edgePath, viewOf, views: Object.keys(views) });
 })();

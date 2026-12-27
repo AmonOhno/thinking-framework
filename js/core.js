@@ -125,5 +125,5 @@
     return { all, get, put, remove, migrate, exportJson, importJson };
   }
 
-  Object.assign(TF, { PREFIX, OLD, newCard, newTicket, normalize, missingCards, childType, candidates, parentOf, childrenOf, attach, insertCard, labelOf, filled, titleOf, nameOf, link, toMarkdown, createStore });
+  Object.assign(TF, { PREFIX, OLD, newCard, newTicket, normalize, missingCards, childType, candidates, parentOf, childrenOf, attach, insertCard, labelOf, headingOf, filled, titleOf, nameOf, link, toMarkdown, createStore });
 })();

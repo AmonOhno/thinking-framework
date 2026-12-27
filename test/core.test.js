@@ -4,6 +4,7 @@ require('../js/frameworks.js');
 require('../js/legacy.js');
 require('../js/core.js');
 require('../js/diagram.js');
+require('../js/export.js');
 const TF = globalThis.TF;
 
 const memory = () => {
@@ -129,4 +130,28 @@ test('全体図: ロジックツリーの内訳と、選んだ候補に色がつ
   assert.match(TF.diagram(t).html, /<li>新規客<\/li><li class="on">再来店<\/li>/);
   const d = TF.normalize({ id: 'b', view: 'decision', cards: [{ type: 'option', text: 'ツールA：速い' }, { type: 'option', text: 'ツールB' }, { type: 'decision', text: 'ツールBにする' }] });
   assert.equal((TF.diagram(d).html.match(/node on/g) || []).length, 1);
+});
+
+const scene = more => ({ view: 'hypothesis', w: 300, h: 200, groups: [], leaves: [], notes: [], pyramid: null, texts: [], ...more,
+  nodes: [['a', '論点', '<b>"1"</b> & [x]\n2行目'], ['b', '仮説', '面倒']].map(([key, label, text], i) => ({ key, label, text, kind: 'plain', empty: false, x: 0, y: i * 90, w: 100, h: 50 })),
+  edges: [{ from: 'a', to: 'b', mode: 'v', look: '', up: false, d: 'M0 0' }] });
+
+test('Mermaid: 記号を文字コードにし、線をつなぐ', () => {
+  const md = TF.toMermaid(TF.newTicket('x'), scene());
+  assert.match(md, /^flowchart TD\n/);
+  assert.ok(md.includes('n1["<b>論点</b><br/>#60;b#62;#34;1#34;#60;/b#62; #38; #91;x#93;<br/>2行目"]'));
+  assert.ok(md.includes('n1 --> n2'));
+});
+
+test('draw.io: 二重に無害化し、埋め込みSVGも同じ中身を持つ', () => {
+  const t = TF.newTicket('A & <B>'), xml = TF.toDrawio(t, scene());
+  assert.ok(xml.includes('name="A &amp; &lt;B&gt;"'));
+  assert.ok(xml.includes('&amp;lt;b&amp;gt;'));
+  assert.ok(xml.includes('source="a" target="b"'));
+  assert.ok(TF.toDrawioSvg(t, scene()).includes('content="&lt;mxfile'));
+});
+
+test('ファイル名: 使えない文字を除く', () => {
+  assert.equal(TF.fileName(TF.newTicket('A/B: "検証"?')), 'A B 検証');
+  assert.equal(TF.fileName(TF.newTicket('..')), '無題のチケット');
 });
