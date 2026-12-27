@@ -1,11 +1,10 @@
-// 画面。入力中は再描画しない(日本語変換が途切れるため)。項目の増減や移動のときだけ描き直す。
+// 画面。入力中は再描画しない（日本語変換が途切れるため）。カードの増減や移動のときだけ描き直す。
 (() => {
   const TF = globalThis.TF;
   const $ = s => document.querySelector(s);
-  const main = $('#main');
+  const main = $('#main'), dialog = $('#dialog');
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const embedded = !!window.claude; // 埋め込み表示ではファイルのダウンロードができない
-  const GUIDE_FADE = 3; // この回数完了した型は、ヒントを閉じた状態で始める
 
   const warn = msg => { $('#warn').textContent = msg; $('#warn').hidden = !msg; };
   const storage = (() => {
@@ -17,9 +16,8 @@
   })();
   const store = TF.createStore(storage);
 
-  let entry = null; // 編集中の記録
-  let step = 0; // steps.length なら全体表示
-  let filter = { q: '', fw: '', state: '' };
+  let ticket = null; // 開いているチケット
+  let query = '';
   let toastTimer;
 
   function toast(msg, undo) {
@@ -31,14 +29,21 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, undo ? 9000 : 3500);
   }
 
-  function save() {
-    const label = $('#saved');
-    if (TF.isBlank(entry) && !store.get(entry.id)) return; // 開いただけの空の記録は残さない
-    entry.updatedAt = new Date().toISOString();
-    try { store.put(entry); warn(''); if (label) label.textContent = '保存しました'; } catch {
-      warn('保存できませんでした。容量不足の可能性があります。入力内容をコピーしてから、不要な記録を削除してください。');
-      if (label) label.textContent = '未保存';
+  function save(t = ticket) {
+    t.updatedAt = new Date().toISOString();
+    try { store.put(t); warn(''); return true; } catch {
+      warn('保存できませんでした。容量不足の可能性があります。入力内容をコピーしてから、不要なチケットを削除してください。');
+      return false;
     }
+  }
+
+  // 元に戻す操作は、別のチケットへ移動した後でも元のチケットに対して行う
+  function change(id, edit) {
+    const t = ticket?.id === id ? ticket : store.get(id);
+    if (!t) return;
+    edit(t);
+    save(t);
+    if (t === ticket) viewTicket();
   }
 
   async function copy(text, msg) {
@@ -50,189 +55,92 @@
     }
   }
 
-  // ---- 始める ----
-  const progress = e => { const s = TF.framework(e.fw).steps; return Math.round(100 * s.filter(x => TF.stepFilled(e, x)).length / s.length); };
-  const entryLink = e => `<a href="#e-${esc(e.id)}"><b>${esc(TF.titleOf(e))}</b><span class="sub">${esc(TF.framework(e.fw).name)}・${e.doneAt ? `${TF.dayLabel(e.doneAt)} 完了` : `${TF.dayLabel(e.updatedAt)} 更新`}</span>${e.doneAt ? '' : `<div class="bar" role="img" aria-label="${progress(e)}%記入済み"><i style="width:${progress(e)}%"></i></div>`}</a>`;
+  // ---- チケット一覧 ----
+  const rows = list => `<ul class="tickets">${list.map(t => `<li><a href="#t-${t.id}"><b>${esc(TF.titleOf(t))}</b>${t.ref.trim() ? `<span class="sub">${esc(t.ref)}</span>` : ''}</a></li>`).join('')}</ul>`;
 
-  function viewStart() {
-    const all = store.all();
-    const open = all.filter(e => !e.doneAt);
-    const last = all.find(e => e.doneAt && TF.filled(e.lesson));
-    const s = TF.stats(all);
-    main.innerHTML = `<div class="home">
-      <section class="choose"><h1>いま、何を考えたい？</h1>
-        <ul>${TF.frameworks.map(f => `<li><button data-new="${f.id}"><b>${esc(f.when)}</b><span class="name">${esc(f.name)}</span><small>${esc(f.desc)}</small></button></li>`).join('')}</ul>
-      </section>
-      <div class="side">
-        <section><h2>考えている途中</h2>${open.length
-          ? `<ul class="list">${open.slice(0, 5).map(e => `<li>${entryLink(e)}</li>`).join('')}</ul>${open.length > 5 ? '<p><a href="#records">すべての記録を見る</a></p>' : ''}`
-          : '<p class="note">途中の記録はありません。当てはまる状況を選ぶと、問いに答えながら書き始められます。初めてなら、3つの問いで終わる「空・雨・傘」が手軽です。</p>'}</section>
-        <section><h2>今週</h2><p>${s.weeks.at(-1).count ? `${s.weeks.at(-1).count}件を最後まで考えました。` : '完了した記録はまだありません。まず1件、最後まで進めてみましょう。'}${s.streak > 1 ? `${s.streak}週続いています。` : ''}</p></section>
-        ${last ? `<section><h2>前回の学び</h2><p class="pre">${esc(last.lesson)}</p><p class="sub"><a href="#e-${esc(last.id)}">${esc(TF.titleOf(last))}</a></p></section>` : ''}
-      </div></div>`;
-  }
-
-  // ---- 入力 ----
-  const picks = (name, attrs, c, value) => `<fieldset class="picks"><legend>${esc(c.label)}</legend>${c.options.map((o, i) => `<label><input type="radio" id="${name}-${i}" name="${name}" value="${esc(o)}" ${attrs}${o === value ? ' checked' : ''}><span>${esc(o)}</span></label>`).join('')}</fieldset>`;
-  const area = (id, attrs, label, ph, value, rows) => `<label class="f"><span>${esc(label)}</span><textarea id="${id}" ${attrs} rows="${rows}" placeholder="${esc(ph)}">${esc(value)}</textarea></label>`;
-
-  function fieldHtml(f) {
-    const d = entry.data;
-    if (f.type === 'text') return area(`f-${f.k}`, `data-k="${f.k}"`, f.label, f.ph, d[f.k], f.rows);
-    if (f.type === 'items') {
-      const list = f.fixed ? d[f.k].filter(it => TF.filled(it[f.head])) : d[f.k];
-      if (!list.length) return `<p class="note">先に「${esc(f.from)}」を記入すると、ここに項目が並びます。</p>`;
-      return list.map(it => {
-        const n = d[f.k].indexOf(it) + 1;
-        const inputs = f.fields.map(c => {
-          const id = `f-${f.k}-${it.id}-${c.k}`, attrs = `data-k="${f.k}" data-item="${it.id}" data-c="${c.k}"`;
-          return c.options ? picks(id, attrs, c, it[c.k]) : area(id, attrs, c.label, c.ph, it[c.k], 2);
-        }).join('');
-        return `<div class="item"><header><h2>${esc(f.noun)}${n}${f.fixed ? `：${esc(it[f.head])}` : ''}</h2>${!f.fixed && list.length > 1 ? `<button class="quiet" data-del="${f.k}" data-item="${it.id}" aria-label="${esc(f.noun)}${n}を削除">削除</button>` : ''}</header>${inputs}</div>`;
-      }).join('') + (f.fixed ? '' : `<button data-add="${f.k}">${esc(f.noun)}を追加</button>`);
-    }
-    const m = TF.matrix(entry, f);
-    if (!m.rows.length || !m.cols.length) return '<p class="note">先に「選択肢」と「判断基準」を記入すると、採点表ができます。</p>';
-    return `<div class="scroll"><table><thead><tr><th>選択肢</th>${m.cols.map(c => `<th>${esc(c.name)}<br><span class="sub">重み${c.weight || 1}</span></th>`).join('')}<th>合計</th></tr></thead><tbody>${m.rows.map(r => `<tr data-row="${r.id}"><th scope="row">${esc(r.name)}</th>${m.cols.map((c, i) => `<td><select id="s-${r.id}-${c.id}" data-k="${f.k}" data-r="${r.id}" data-s="${c.id}" aria-label="${esc(r.name)}の${esc(c.name)}"><option value="">-</option>${[5, 4, 3, 2, 1].map(n => `<option${n === r.scores[i] ? ' selected' : ''}>${n}</option>`).join('')}</select></td>`).join('')}<td class="total"></td></tr>`).join('')}</tbody></table></div><p class="sub">5点が最も良い。満点は${m.max}点です。すべて採点すると、最高点の選択肢に色がつきます。</p>`;
-  }
-
-  function paintTotals() {
-    const f = TF.framework(entry.fw).steps[step]?.fields.find(x => x.type === 'matrix');
-    if (!f) return;
-    const { rows } = TF.matrix(entry, f);
-    const top = rows.every(r => r.complete) ? Math.max(...rows.map(r => r.total)) : null;
-    for (const r of rows) {
-      const tr = main.querySelector(`[data-row="${r.id}"]`);
-      if (!tr) continue;
-      tr.querySelector('.total').textContent = r.total;
-      tr.classList.toggle('best', r.total === top);
-    }
-  }
-
-  const preview = s => { const b = TF.blocks(entry, s)[0]; return b ? (b.text || (b.table ? '採点済み' : b.rows[0][1])).split('\n')[0] : ''; };
-  function paintRail() {
-    TF.framework(entry.fw).steps.forEach((s, i) => {
-      const b = main.querySelector(`[data-step="${i}"]`);
-      const ok = TF.stepFilled(entry, s);
-      b.classList.toggle('ok', ok);
-      b.querySelector('small').textContent = preview(s);
-      b.querySelector('.dot').setAttribute('aria-label', ok ? `${i + 1} 記入済み` : `${i + 1} 未記入`);
-    });
-  }
-
-  const fit = t => { t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 2}px`; };
-
-  function viewEdit(focus) {
-    const fw = TF.framework(entry.fw), n = fw.steps.length, s = fw.steps[step];
-    main.innerHTML = `<div class="edit">
-      <nav class="rail" aria-label="ステップ"><p>${esc(fw.name)}</p><ol>
-        ${fw.steps.map((x, i) => `<li><button data-step="${i}"${i === step ? ' aria-current="step"' : ''}><span class="dot" role="img">${i + 1}</span><span>${esc(x.title)}</span><small></small></button></li>`).join('')}
-        <li><button data-step="${n}"${step === n ? ' aria-current="step"' : ''}><span></span><span>全体を見る</span></button></li></ol></nav>
-      <div class="sheet">
-        <div class="row"><input id="title" class="title" value="${esc(entry.title)}" placeholder="テーマ（例：問い合わせを増やす）" aria-label="テーマ" autocomplete="off"><span id="saved" class="sub" role="status">${store.get(entry.id) ? '保存済み' : '入力すると自動で保存'}</span></div>
-        ${s ? stepHtml(fw, s) : allHtml(fw)}
-      </div></div>`;
-    paintRail(); paintTotals();
-    main.querySelectorAll('textarea').forEach(fit);
-    main.querySelector('.rail [aria-current]').scrollIntoView({ block: 'nearest', inline: 'center' });
-    if (focus) { window.scrollTo(0, 0); $('#step-title').focus({ preventScroll: true }); }
-  }
-
-  function stepHtml(fw, s) {
-    const times = store.all().filter(e => e.fw === fw.id && e.doneAt).length;
-    const faded = times >= GUIDE_FADE;
-    return `<div class="ask"><p>${esc(s.title)}</p><h1 id="step-title" tabindex="-1">${esc(s.ask)}</h1></div>
-      <details class="hint"${faded ? '' : ' open'}><summary>${faded ? `ヒント（${times}回完了したので、まず自力で）` : 'ヒント'}</summary><div>
-        <section><h3>書けたら確かめる</h3><ul>${s.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>
-        <section><h3>記入例</h3><p class="pre">${esc(s.ex)}</p></section></div></details>
-      ${s.fields.map(fieldHtml).join('')}
-      <div class="steps-nav">${step ? `<button data-step="${step - 1}">戻る</button>` : ''}<button class="main-btn" data-step="${step + 1}">${step + 1 < fw.steps.length ? `次へ：${esc(fw.steps[step + 1].title)}` : '全体を見直す'}</button></div>`;
-  }
-
-  function blockHtml(b) {
-    if (b.table) return `<div class="b scroll"><table><thead><tr><th>選択肢</th>${b.table.cols.map(c => `<th>${esc(c.name)} ×${c.weight || 1}</th>`).join('')}<th>合計</th></tr></thead><tbody>${b.table.rows.map(r => `<tr><th scope="row">${esc(r.name)}</th>${r.scores.map(x => `<td>${x || '-'}</td>`).join('')}<td class="total">${r.total}</td></tr>`).join('')}</tbody></table></div>`;
-    if (b.head) return `<div class="b"><h3>${esc(b.head)}</h3>${b.rows.map(([l, v]) => `<p class="pre">${l ? `<span class="sub">${esc(l)}：</span>` : ''}${esc(v)}</p>`).join('')}</div>`;
-    return `<div class="b">${b.label ? `<h3>${esc(b.label)}</h3>` : ''}<p class="pre">${esc(b.text)}</p></div>`;
-  }
-
-  function allHtml(fw) {
-    const empty = fw.steps.filter(s => !TF.stepFilled(entry, s));
-    return `<div class="ask"><h1 id="step-title" tabindex="-1">${entry.doneAt ? '完了した記録' : '最初から最後まで、筋は通っている？'}</h1></div>
-      ${empty.length ? `<p class="sub noprint">未記入：${empty.map(s => esc(s.title)).join('、')}</p>` : ''}
-      <div class="all">${fw.steps.map((s, i) => `<section><h2>${esc(s.title)}</h2><div>${TF.blocks(entry, s).map(blockHtml).join('') || `<button class="noprint" data-step="${i}">記入する</button>`}</div></section>`).join('')}</div>
-      <div class="lesson"><label class="f"><span>今回の学び（任意）</span><textarea id="lesson" rows="2" placeholder="この考え方で、次も使いたいこと。仮説が外れたなら、その理由">${esc(entry.lesson)}</textarea></label>
-        <div class="row noprint">${entry.doneAt ? `<span class="grow">${TF.dayLabel(entry.doneAt)}に完了</span><button data-act="reopen">進行中に戻す</button>` : '<button class="main-btn" data-act="done">完了にする</button>'}</div></div>
-      <div class="row noprint"><button data-act="copy">文章としてコピー</button>${embedded ? '' : '<button data-act="print">印刷</button>'}<button class="quiet" data-delete="${entry.id}">この記録を削除</button></div>`;
-  }
-
-  // ---- 記録 ----
-  function viewRecords() {
-    main.innerHTML = `<div class="wrap"><h1>記録</h1>
-      <div class="filters"><input id="q" type="search" placeholder="記録の中身から探す" aria-label="検索" value="${esc(filter.q)}">
-        <select id="ffw" aria-label="フレームワーク"><option value="">すべての型</option>${TF.frameworks.map(f => `<option value="${f.id}"${f.id === filter.fw ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
-        <select id="fst" aria-label="状態">${[['', 'すべての状態'], ['open', '進行中'], ['done', '完了']].map(([v, l]) => `<option value="${v}"${v === filter.state ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+  function viewList() {
+    const any = store.all().length;
+    main.innerHTML = `<h1>チケット</h1>
+      <form class="new" id="new"><input id="new-title" placeholder="いま取り組むチケット名" aria-label="チケット名" autocomplete="off" required><button class="solid">作る</button></form>
+      ${any > 5 || query ? `<p style="margin-bottom:20px"><input id="q" type="search" placeholder="探す" aria-label="チケットを探す" value="${esc(query)}"></p>` : ''}
       <div id="hits"></div>
-      <section style="margin-top:44px"><h2>バックアップ</h2><p class="sub">記録はこのブラウザの中だけに保存されます。別の端末へ移すときや、念のための控えに使ってください。</p>
-        <div class="row" style="margin-top:12px">${embedded ? '' : '<button data-act="export">ファイルに保存</button>'}<button data-act="copy-all">データをコピー</button><button data-act="import">ファイルから読み込む</button><button data-act="paste">貼り付けて読み込む</button><input id="file" type="file" accept=".json,application/json" hidden></div>
-        <div id="paste" hidden style="margin-top:12px"><label class="f"><span>コピーしたデータ</span><textarea id="paste-text" rows="4"></textarea></label><button class="main-btn" data-act="paste-go">読み込む</button></div></section></div>`;
+      <details id="backup"><summary>バックアップ</summary><p class="sub">チケットはこのブラウザの中だけに保存されます。別の端末へ移すときや、控えに使ってください。</p>
+        <div class="row">${embedded ? '' : '<button data-act="export">ファイルに保存</button>'}<button data-act="copy-all">データをコピー</button><button data-act="import">ファイルから読み込む</button><input id="file" type="file" accept=".json,application/json" hidden></div>
+        <textarea id="paste" rows="2" placeholder="コピーしたデータをここに貼り付け" aria-label="コピーしたデータ"></textarea><button data-act="paste">貼り付けたデータを読み込む</button></details>`;
     paintHits();
   }
   function paintHits() {
-    const all = store.all(), q = filter.q.trim().normalize('NFKC').toLowerCase();
-    const hits = all.filter(e => (!filter.fw || e.fw === filter.fw) && (!filter.state || !!e.doneAt === (filter.state === 'done')) && (!q || TF.toMarkdown(e).normalize('NFKC').toLowerCase().includes(q)));
-    $('#hits').innerHTML = hits.length
-      ? `<p class="sub">${hits.length}件</p><ul class="list">${hits.map(e => `<li>${entryLink(e)}<button class="quiet" data-delete="${e.id}" aria-label="${esc(TF.titleOf(e))}を削除">削除</button></li>`).join('')}</ul>`
-      : `<p class="note">${all.length ? '条件に合う記録はありません。' : 'まだ記録がありません。<a href="#start">考えたいことを選んで始める</a>'}</p>`;
+    const norm = s => s.normalize('NFKC').toLowerCase(), q = norm(query.trim());
+    const hits = store.all().filter(t => !q || norm(TF.toMarkdown(t)).includes(q));
+    const open = hits.filter(t => !t.doneAt), done = hits.filter(t => t.doneAt);
+    $('#hits').innerHTML = (open.length ? rows(open) : `<p class="sub">${q ? '進行中のチケットには見つかりません。' : '進行中のチケットはありません。'}</p>`)
+      + (done.length ? `<details${q ? ' open' : ''}><summary>完了 ${done.length}件</summary>${rows(done)}</details>` : '');
   }
   function runImport(json) {
     try {
       const n = store.importJson(json);
-      viewRecords();
+      viewList();
       toast(`追加${n.added}件、更新${n.updated}件、変更なし${n.kept}件${n.invalid ? `、読み込めないデータ${n.invalid}件` : ''}`);
     } catch (e) { toast(e instanceof SyntaxError ? 'データの形式が正しくありません' : e.name === 'QuotaExceededError' ? '容量不足で、一部を読み込めませんでした' : e.message); }
   }
 
-  // ---- 振り返り ----
-  function viewReview() {
-    const all = store.all(), s = TF.stats(all), max = Math.max(1, ...s.weeks.map(w => w.count)), maxUse = Math.max(1, ...s.use.map(u => u.count));
-    const judged = s.verdicts.支持 + s.verdicts.棄却, hyps = Object.values(s.verdicts).reduce((a, b) => a + b, 0);
-    const lessons = all.filter(e => TF.filled(e.lesson));
-    main.innerHTML = `<div class="week"><div class="wrap"><div><h1>${s.streak === 1 ? '最後まで考える習慣が始まりました' : s.streak ? `${s.streak}週続けて、最後まで考えています` : 'まずは今週、1件を最後まで'}</h1><p>完了した記録は合計${s.done}件です。</p></div>
-      <ul class="chart" aria-label="週ごとの完了件数">${s.weeks.map(w => `<li><b>${w.count}</b><i style="height:${Math.round(110 * w.count / max)}px"></i>${w.start.getMonth() + 1}/${w.start.getDate()}</li>`).join('')}</ul></div></div>
-      <div class="wrap"><div class="cols" style="margin-top:0">
-        <section><h2>型ごとの完了回数</h2><ul class="use">${s.use.map(u => `<li><span>${esc(u.fw.name)}</span><div class="bar"><i style="width:${100 * u.count / maxUse}%"></i></div><span>${u.count}</span></li>`).join('')}</ul><p class="sub">${GUIDE_FADE}回完了した型は、ヒントが閉じた状態で始まります。</p></section>
-        <section><h2>仮説の結果</h2>${hyps ? `<p>立てた仮説${hyps}件のうち、支持${s.verdicts.支持}件、棄却${s.verdicts.棄却}件、保留${s.verdicts.保留}件、未検証${s.verdicts.未検証}件。</p>${judged >= 5 && !s.verdicts.棄却 ? '<p style="margin-top:10px">棄却が一つもありません。確かめる前から答えが分かっている仮説に偏っていないか、見直してみてください。</p>' : ''}` : '<p class="note">「仮説思考」で仮説を書くと、検証の結果がここにまとまります。</p>'}</section>
-      </div>
-      <section class="cols" style="display:block"><h2>これまでの学び</h2>${lessons.length ? `<ul class="lessons">${lessons.map(e => `<li><p class="pre">${esc(e.lesson)}</p><p class="sub"><a href="#e-${esc(e.id)}">${esc(TF.titleOf(e))}</a>・${esc(TF.framework(e.fw).name)}</p></li>`).join('')}</ul>` : '<p class="note">記録の最後に「今回の学び」を書くと、ここで読み返せます。</p>'}</section></div>`;
+  // ---- チケット ----
+  const templateList = () => `<ul class="templates">${TF.templates.map(t => `<li><button data-template="${t.id}"><b>${esc(t.name)}</b><span class="sub">${esc(t.when)}</span></button></li>`).join('')}</ul>`;
+  const cardHtml = c => {
+    const t = TF.types[c.type];
+    return `<article class="card" data-card="${c.id}"><header>
+      <button class="quiet grip" aria-label="${esc(TF.nameOf(c))}を並べ替え（上下キーでも移動）" title="ドラッグで並べ替え">⠿</button>
+      <input id="n-${c.id}" value="${esc(c.name)}" placeholder="${esc(t.name)}" aria-label="カードの名前" autocomplete="off">
+      <button class="quiet" data-del="${c.id}" aria-label="${esc(TF.nameOf(c))}を削除" title="削除">×</button></header>
+      <textarea id="x-${c.id}" rows="2" aria-label="${esc(TF.nameOf(c))}の内容" placeholder="${esc(t.ask + (t.ex ? `\n例：${t.ex}` : ''))}">${esc(c.text)}</textarea></article>`;
+  };
+  // 未記入のときは、問いと例が隠れない高さにする
+  const fit = t => {
+    const v = t.value;
+    t.style.height = 'auto';
+    if (!v) t.value = t.placeholder;
+    t.style.height = `${t.scrollHeight + 2}px`;
+    if (!v) t.value = '';
+  };
+
+  function viewTicket() {
+    const url = TF.link(ticket.ref);
+    main.innerHTML = `<a href="#start" class="sub">← チケット一覧</a>
+      <textarea id="title" class="title" rows="1" placeholder="チケット名" aria-label="チケット名">${esc(ticket.title)}</textarea>
+      <div class="ref"><input id="ref" value="${esc(ticket.ref)}" placeholder="チケット番号やURL（任意）" aria-label="チケット番号やURL" autocomplete="off"><a id="open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${url ? '' : ' hidden'}>開く</a></div>
+      ${ticket.cards.length
+        ? `<div id="cards">${ticket.cards.map(cardHtml).join('')}</div><div class="row add"><button class="solid" data-act="add">カードを追加</button><button data-act="template">テンプレートを追加</button></div>`
+        : `<section class="start"><h2>どう考える？</h2><p class="sub">選ぶとカードが並びます。後から自由に増減できます。</p>${templateList()}<p style="margin-top:14px"><button class="quiet" data-act="add">カードを1枚ずつ選ぶ</button></p></section>`}
+      <div class="row foot"><button data-act="${ticket.doneAt ? 'reopen' : 'done'}">${ticket.doneAt ? '進行中に戻す' : '完了にする'}</button><button data-act="copy">文章としてコピー</button><button class="quiet" data-act="delete">チケットを削除</button></div>`;
+    main.querySelectorAll('textarea').forEach(fit);
   }
 
-  // ---- 画面の切り替え ----
-  function route() {
-    const h = location.hash.slice(1);
-    const m = /^e-([a-z0-9]+)$/i.exec(h);
-    if (m) {
-      if (entry?.id !== m[1]) { entry = store.get(m[1]); step = 0; if (entry) step = entry.doneAt ? TF.framework(entry.fw).steps.length : Math.max(0, TF.framework(entry.fw).steps.findIndex(s => !TF.stepFilled(entry, s))); }
-      if (entry) viewEdit(); else { viewStart(); toast('この記録は見つかりませんでした'); }
-    } else { entry = null; ({ records: viewRecords, review: viewReview }[h] || viewStart)(); }
-    const cur = m && entry ? '' : ['records', 'review'].includes(h) ? h : 'start';
-    document.querySelectorAll('.top nav a').forEach(a => a.getAttribute('href') === `#${cur}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-    window.scrollTo(0, 0);
+  function openDialog(title, body) {
+    dialog.innerHTML = `<header><h2 id="dialog-title">${title}</h2><button class="quiet" data-act="close">閉じる</button></header>${body}`;
+    dialog.showModal();
   }
-  const go = h => { if (location.hash === h) route(); else location.hash = h; };
 
-  function removeEntry(id) {
-    const old = store.get(id);
-    store.remove(id);
-    if (location.hash === '#records') paintHits(); else go('#records');
-    if (old) toast('削除しました', () => { store.put(old); if (!entry) route(); });
+  function addCards(cards) {
+    if (dialog.open) dialog.close();
+    if (!cards.length) return toast('このテンプレートのカードは、すでにそろっています');
+    const id = ticket.id, added = new Set(cards.map(c => c.id));
+    ticket.cards.push(...cards);
+    save(); viewTicket();
+    const x = $(`#x-${cards[0].id}`);
+    x.focus({ preventScroll: true });
+    x.closest('.card').scrollIntoView({ block: 'center' });
+    if (cards.length > 1) toast(`${cards.length}枚のカードを並べました`, () => change(id, t => { t.cards = t.cards.filter(c => !added.has(c.id) || TF.filled(c.text)); }));
   }
 
   const actions = {
-    done() { entry.doneAt = new Date().toISOString(); save(); viewEdit(true); toast('完了にしました'); },
-    reopen() { entry.doneAt = ''; save(); viewEdit(true); },
-    copy: () => copy(TF.toMarkdown(entry), 'コピーしました。チャットや資料に貼り付けられます'),
-    print: () => window.print(),
-    'copy-all': () => copy(store.exportJson(), '全記録のデータをコピーしました'),
+    add: () => openDialog('カードを追加', TF.groups.map(g => `<h3>${esc(g.name)}</h3><div class="types">${g.types.map(t => `<button data-type="${t.id}">${esc(t.name)}</button>`).join('')}</div>`).join('')),
+    template: () => openDialog('テンプレートを追加', `<p class="sub" style="margin-bottom:14px">今あるカードは残し、足りないカードだけを加えます。</p>${templateList()}`),
+    close: () => dialog.close(),
+    done() { const { id } = ticket; ticket.doneAt = new Date().toISOString(); if (!save()) return; go('#start'); toast('完了にしました', () => { change(id, t => { t.doneAt = ''; }); if (!ticket) viewList(); }); },
+    reopen() { ticket.doneAt = ''; save(); viewTicket(); },
+    copy: () => copy(TF.toMarkdown(ticket), 'コピーしました。チケットのコメントに貼り付けられます'),
+    delete() { const t = ticket; store.remove(t.id); ticket = null; go('#start'); toast('削除しました', () => { store.put(t); if (!ticket) viewList(); }); },
+    'copy-all': () => copy(store.exportJson(), '全チケットのデータをコピーしました'),
     export() {
       const d = new Date(), a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([store.exportJson()], { type: 'application/json' }));
@@ -240,68 +148,104 @@
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     },
     import: () => $('#file').click(),
-    paste() { $('#paste').hidden = false; $('#paste-text').focus(); },
-    'paste-go': () => runImport($('#paste-text').value),
+    paste: () => runImport($('#paste').value),
   };
 
-  main.addEventListener('click', ev => {
-    const b = ev.target.closest('button');
-    if (!b) return;
-    const d = b.dataset;
-    if (d.new) { entry = TF.newEntry(d.new); step = 0; go(`#e-${entry.id}`); }
-    else if (d.step) { step = Number(d.step); viewEdit(true); }
-    else if (d.add) {
-      const id = TF.uid();
-      const k = d.add;
-      entry.data[k].push(TF.normalize({ ...entry, data: { [k]: [{ id }] } }).data[k][0]);
-      save(); viewEdit();
-      main.querySelector(`textarea[data-item="${id}"]`).focus();
-    } else if (d.del) {
-      const list = entry.data[d.del], i = list.findIndex(it => it.id === d.item), [gone] = list.splice(i, 1), target = entry;
-      save(); viewEdit();
-      toast('削除しました', () => {
-        // 別の記録へ移動した後でも、削除した記録に戻す
-        const e = entry?.id === target.id ? entry : store.get(target.id);
-        if (!e) return;
-        e.data[d.del].splice(i, 0, gone);
-        if (e === entry) { save(); viewEdit(); } else store.put(e);
-      });
-    } else if (d.delete) removeEntry(d.delete);
-    else if (d.act) actions[d.act]();
+  document.addEventListener('click', ev => {
+    if (ev.target === dialog) return dialog.close();
+    const d = ev.target.closest('button')?.dataset;
+    if (!d) return;
+    if (d.template) addCards(TF.missingCards(ticket, TF.templates.find(t => t.id === d.template)));
+    else if (d.type) addCards([TF.newCard(d.type)]);
+    else if (d.del) {
+      const i = ticket.cards.findIndex(c => c.id === d.del), [gone] = ticket.cards.splice(i, 1), { id } = ticket;
+      save(); viewTicket();
+      toast(`「${TF.nameOf(gone)}」を削除しました`, () => change(id, t => t.cards.splice(i, 0, gone)));
+    } else if (d.act) actions[d.act]();
+  });
+
+  main.addEventListener('submit', ev => {
+    ev.preventDefault();
+    const title = $('#new-title').value.trim();
+    if (!title) return;
+    const t = TF.newTicket(title);
+    if (save(t)) go(`#t-${t.id}`);
+  });
+  main.addEventListener('keydown', ev => {
+    // 変換を確定するEnterでは送信しない
+    if (ev.target.id === 'new-title' && ev.key === 'Enter' && (ev.isComposing || ev.keyCode === 229)) ev.preventDefault();
+    if (ev.target.id === 'title' && ev.key === 'Enter' && !ev.isComposing) ev.preventDefault();
+    const card = ev.target.classList.contains('grip') && ev.target.closest('.card');
+    if (card && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+      ev.preventDefault();
+      if (ev.key === 'ArrowUp') card.previousElementSibling?.before(card); else card.nextElementSibling?.after(card);
+      saveOrder(); ev.target.focus();
+    }
   });
 
   main.addEventListener('input', ev => {
-    const t = ev.target, d = t.dataset;
-    if (t.tagName === 'TEXTAREA') fit(t);
-    if (t.id === 'q') { filter.q = t.value; return paintHits(); }
-    if (t.id === 'ffw') { filter.fw = t.value; return paintHits(); }
-    if (t.id === 'fst') { filter.state = t.value; return paintHits(); }
-    if (!entry) return;
-    if (t.id === 'title') entry.title = t.value;
-    else if (t.id === 'lesson') entry.lesson = t.value;
-    else if (d.s) { const row = entry.data[d.k][d.r] ||= {}; if (t.value) row[d.s] = Number(t.value); else delete row[d.s]; paintTotals(); }
-    else if (d.item) entry.data[d.k].find(it => it.id === d.item)[d.c] = t.value;
-    else if (d.k) entry.data[d.k] = t.value;
+    const t = ev.target;
+    if (t.tagName === 'TEXTAREA' && (t.value || !ev.isComposing)) fit(t);
+    if (t.id === 'q') { query = t.value; return paintHits(); }
+    if (!ticket) return;
+    const card = ticket.cards.find(c => c.id === t.closest('.card')?.dataset.card);
+    if (t.id === 'title') ticket.title = t.value;
+    else if (t.id === 'ref') { ticket.ref = t.value; const url = TF.link(t.value); $('#open').hidden = !url; $('#open').href = url; }
+    else if (card) card[t.tagName === 'TEXTAREA' ? 'text' : 'name'] = t.value;
     else return;
-    save(); paintRail();
+    save();
+  });
+  main.addEventListener('change', async ev => {
+    if (ev.target.id === 'file' && ev.target.files[0]) runImport(await ev.target.files[0].text());
   });
 
-  main.addEventListener('change', async ev => {
-    if (ev.target.id !== 'file' || !ev.target.files[0]) return;
-    runImport(await ev.target.files[0].text());
+  // ---- 並べ替え ----
+  function saveOrder() {
+    const order = [...main.querySelectorAll('.card')].map(x => x.dataset.card);
+    if (order.every((id, i) => ticket.cards[i].id === id)) return;
+    ticket.cards.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    save();
+  }
+  main.addEventListener('pointerdown', ev => {
+    const card = ev.button === 0 && ev.target.classList.contains('grip') && ev.target.closest('.card');
+    if (!card) return;
+    const stop = new AbortController(), opt = { signal: stop.signal };
+    card.classList.add('drag');
+    window.addEventListener('pointermove', e => {
+      if (e.pointerId !== ev.pointerId) return;
+      const prev = card.previousElementSibling, next = card.nextElementSibling;
+      const mid = x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2; };
+      if (prev && e.clientY < mid(prev)) prev.before(card);
+      else if (next && e.clientY > mid(next)) next.after(card);
+      if (e.clientY < 60) window.scrollBy(0, -14); else if (e.clientY > innerHeight - 60) window.scrollBy(0, 14);
+    }, opt);
+    const end = e => { if (e.pointerId !== ev.pointerId) return; stop.abort(); card.classList.remove('drag'); if (card.isConnected) saveOrder(); };
+    window.addEventListener('pointerup', end, opt);
+    window.addEventListener('pointercancel', end, opt);
   });
+
+  // ---- 画面の切り替え ----
+  function route() {
+    if (dialog.open) dialog.close();
+    const id = /^[te]-([a-z0-9]+)$/i.exec(location.hash.slice(1))?.[1];
+    ticket = id ? store.get(id) : null;
+    if (ticket) viewTicket(); else { viewList(); if (id) toast('このチケットは見つかりませんでした'); }
+    window.scrollTo(0, 0);
+  }
+  const go = h => { if (location.hash === h) route(); else location.hash = h; };
 
   window.addEventListener('hashchange', route);
-  // 別タブでの変更を反映する。同じ記録を両方で開いている場合は、後から保存した内容に合わせる
+  let width = innerWidth;
+  window.addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; main.querySelectorAll('textarea').forEach(fit); } });
+  // 別タブでの変更を反映する。同じチケットを両方で開いている場合は、後から保存した内容に合わせる
   window.addEventListener('storage', ev => {
     if (ev.key && !ev.key.startsWith(TF.PREFIX)) return;
-    if (!entry) { if (!main.contains(document.activeElement)) route(); return; }
-    if (ev.key === TF.PREFIX + entry.id) {
-      const e = store.get(entry.id);
-      if (e) { entry = e; viewEdit(); toast('別のタブでの変更を反映しました'); } else { entry = null; go('#records'); toast('この記録は別のタブで削除されました'); }
-    }
+    if (!ticket) { if ($('#hits')) paintHits(); return; }
+    if (ev.key !== TF.PREFIX + ticket.id) return;
+    const t = store.get(ticket.id);
+    if (t) { ticket = t; viewTicket(); toast('別のタブでの変更を反映しました'); } else { go('#start'); toast('このチケットは別のタブで削除されました'); }
   });
-  window.claude?.hot?.snapshot?.(() => ({ step, id: entry?.id }));
-  const start = d => { route(); if (entry && d?.id === entry.id && d.step <= TF.framework(entry.fw).steps.length) { step = d.step; viewEdit(); } };
-  if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data);
+
+  try { const n = store.migrate(); if (n) toast(`以前の記録${n}件を、カード形式に移しました`); } catch { warn('以前の記録を移せませんでした。元のデータは残っています。'); }
+  route();
 })();
