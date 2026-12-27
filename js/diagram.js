@@ -28,19 +28,26 @@
   };
 
   const views = {
-    hypothesis({ of, layer, node, cols }) {
-      const [goal, problem, issue, hyp, test, end, next] = ['goal', 'problem', 'issue', 'hypothesis', 'test', 'conclusion', 'next'].map(of);
-      const n = Math.max(hyp.length, test.length);
-      // 仮説と検証を同じ列にそろえ、検証のない仮説は空きとして見せる
-      const pair = n ? cols(n, [...Array(n).keys()].map(i => (hyp[i] ? node(hyp[i]) : '<span class="gap"></span>')).join('')
-        + [...Array(n).keys()].map(i => (test[i] ? node(test[i]) : '<span class="gap">検証カードなし</span>')).join('')) : '';
-      const top = [...goal, ...problem];
+    // 問題 → 論点 → 仮説 → 検証 を親子でたどる木。末端は結論に集まる
+    hypothesis({ ticket, all, of, layer, node }) {
+      const goal = of('goal'), end = of('conclusion'), next = of('next');
+      const edges = [], ends = [];
+      const leaves = c => TF.childrenOf(ticket, c).reduce((n, k) => n + leaves(k), 0) || 1;
+      const tree = c => {
+        const kids = TF.childrenOf(ticket, c), child = TF.childType(c);
+        edges.push(...kids.map(k => [c.id, k.id, 'v']));
+        if (!kids.length) ends.push([c.id, 'g-end', 'v', c.type === 'test' ? '' : 'dash']);
+        return `<div class="sub" style="--w:${leaves(c)}"><div class="cell${child ? ' has-plus' : ''}">${node(c)}${child ? `<button class="plus" data-child="${c.id}" aria-label="${esc(TF.labelOf(ticket, c))}に${esc(TF.types[child].name)}を追加">＋${esc(TF.types[child].name.replace('仮説の', ''))}</button>` : ''}</div>${kids.length ? `<div class="kids">${kids.map(tree).join('')}</div>` : c.type === 'hypothesis' ? '<span class="gap">検証カードなし</span>' : ''}</div>`;
+      };
+      const roots = all.filter(c => (TF.childType(c) || c.type === 'test') && !TF.parentOf(ticket, c));
+      const html = roots.map(c => {
+        const lost = TF.candidates(ticket, c).length > 0; // 親が消えた、または選ばれていない
+        if (!lost) edges.push(...goal.map(g => [g.id, c.id, 'v']));
+        return lost ? `<div class="sub" style="--w:${leaves(c)}"><span class="gap">つながる先が未指定</span>${tree(c)}</div>` : tree(c);
+      }).join('');
       return {
-        html: layer(top) + layer(issue) + pair + layer(end) + layer(next),
-        edges: [
-          ...(goal.length && problem.length ? [[goal.at(-1).id, problem[0].id, 'h', 'both']] : []),
-          ...(hyp.length ? [...chain([problem.length ? problem : goal, issue, hyp]), ...hyp.flatMap((h, i) => (test[i] ? [[h.id, test[i].id, 'v']] : [])), ...chain([test.length ? test : hyp, end, next])] : chain([problem.length ? problem : goal, issue, test, end, next])),
-        ],
+        html: layer(goal) + (html ? `<div class="kids">${html}</div>` : '') + (end.length ? `<div class="group${end.length > 1 ? ' many' : ''}" data-key="g-end">${layer(end)}</div>` : '') + layer(next),
+        edges: [...edges, ...(end.length ? [...(ends.length ? ends : goal.map(g => [g.id, 'g-end', 'v'])), ...next.map(n => ['g-end', n.id, 'v'])] : [])],
       };
     },
     'sora-ame-kasa'({ of, node }) {
@@ -118,13 +125,12 @@
     const of = type => ticket.cards.filter(c => c.type === type);
     const node = (c, { text = c.text, on = false } = {}) => {
       used.add(c.id);
-      const same = of(c.type), name = TF.nameOf(c) + (same.length > 1 ? ` ${same.indexOf(c) + 1}` : '');
       const cls = ['node', ANSWERS.includes(c.type) && 'answer', c.type === 'risk' && 'risk', !TF.filled(c.text) && 'empty', on && 'on'].filter(Boolean).join(' ');
-      return `<button class="${cls}" data-key="${c.id}" data-node="${c.id}"><small>${esc(name)}</small><span>${TF.filled(text) ? esc(text.trim()) : '未記入'}</span></button>`;
+      return `<button class="${cls}" data-key="${c.id}" data-node="${c.id}"><small>${esc(TF.labelOf(ticket, c))}</small><span>${TF.filled(text) ? esc(text.trim()) : '未記入'}</span></button>`;
     };
     const cols = (n, html) => `<div class="cols" style="--n:${n}">${html}</div>`;
     const layer = cards => (cards.length ? cols(cards.length, cards.map(c => node(c)).join('')) : '');
-    const { html, edges } = views[viewOf(ticket)]({ all: ticket.cards, of, layer, cols, node: (c, o) => node(c, typeof o === 'object' ? o : undefined) });
+    const { html, edges } = views[viewOf(ticket)]({ ticket, all: ticket.cards, of, layer, cols, node: (c, o) => node(c, typeof o === 'object' ? o : undefined) });
     const rest = ticket.cards.filter(c => !used.has(c.id));
     return { html: html + (rest.length ? `<div class="rest"><p>そのほか</p>${rest.map(c => node(c)).join('')}</div>` : ''), edges };
   }

@@ -49,7 +49,8 @@ details>*+*{margin-top:12px}
 .card header{display:flex;align-items:center}
 .card header button{flex:none;width:44px;padding:0;font-size:20px;line-height:1}
 .grip{cursor:grab;touch-action:none}
-.card header input{flex:1;border-color:transparent;padding:4px;font-weight:700}
+.card header .num{flex:1}
+.card header input{flex:0 1 auto;field-sizing:content;width:auto;min-width:3em;border-color:transparent;padding:4px;font-weight:700}
 .card textarea{border-color:transparent;padding:0 16px 0 48px;min-height:56px;resize:none;display:block;overflow:hidden}
 .card textarea:focus{outline:none}
 .add{margin:24px 0 56px}
@@ -120,6 +121,22 @@ select:hover{border-color:var(--line)}
 .cycle .stage{justify-content:start}
 .work .card{scroll-margin-top:16px}
 
+/* つながりのある木（仮説思考） */
+.kids{display:flex;justify-content:safe center;align-items:flex-start;gap:16px}
+.sub>.kids{width:100%}
+.kids>.sub,.sub>.sub{flex:var(--w) 1 0;min-width:calc(var(--w)*var(--leaf) + (var(--w) - 1)*16px)}
+#canvas{--leaf:128px}
+div.sub{display:flex;flex-direction:column;align-items:center;gap:var(--gap);color:inherit}
+.cell{position:relative;width:100%;max-width:220px}
+.has-plus .node small{padding-right:46px;line-height:26px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.sub .gap{position:relative;z-index:2;padding:2px 6px;background:var(--card)}
+.plus{position:absolute;top:4px;right:4px;min-height:26px;padding:0 6px;border:0;border-radius:6px;font-size:12px;line-height:26px;color:var(--sub);background:var(--bg);z-index:2}
+.plus::after{content:"";position:absolute;inset:-6px}
+.plus:hover{background:var(--mint);color:var(--ink)}
+.group.many{align-self:center;padding:10px;border-radius:12px;background:var(--bg)}
+.parent{display:flex;align-items:center;gap:8px;padding:0 16px 4px 48px}
+.parent span{flex:none}.parent select{width:100%;font-weight:400;font-size:14px;border-color:var(--line);text-overflow:ellipsis}
+
 /* 狭い画面では、図を上に固定して下でカードを書く */
 @media(max-width:779px){
   .work{grid-template-columns:minmax(0,1fr);gap:16px}
@@ -129,6 +146,7 @@ select:hover{border-color:var(--line)}
   #canvas{--gap:20px}
   .cols{column-gap:14px}
   .node{padding:4px 8px}.node span{-webkit-line-clamp:1;font-size:13px}
+  #canvas{--leaf:112px}.parent{padding-left:16px}
   .stairs{gap:8px}.tree{gap:20px}.branch{gap:14px}.tree>.stage{gap:10px}
   .pyramid{padding-top:22px}.cycle{gap:30px 36px}
   .work .card{scroll-margin-top:calc(36vh + 12px)}

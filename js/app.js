@@ -87,15 +87,28 @@
 
   // ---- チケット ----
   const templateList = () => `<ul class="templates">${TF.templates.map(t => `<li><button data-template="${t.id}"><b>${esc(t.name)}</b><span class="sub">${esc(t.when)}</span></button></li>`).join('')}</ul>`;
+  // 親を選べるのは、候補が複数あるときと、親が決まっていないときだけ
+  const optionText = p => `${TF.labelOf(ticket, p)}${TF.filled(p.text) ? `：${p.text.trim().replace(/\s+/g, ' ').slice(0, 40)}` : ''}`;
+  const parentHtml = c => {
+    if (TF.viewOf(ticket) !== 'hypothesis') return '';
+    const list = TF.candidates(ticket, c), now = TF.parentOf(ticket, c);
+    if (!list.length || (list.length === 1 && now)) return '';
+    return `<label class="parent"><span class="sub">つながる先</span><select id="p-${c.id}" data-parent>${now ? '' : '<option value="" selected disabled>選んでください</option>'}${list.map(p => `<option value="${p.id}"${p === now ? ' selected' : ''}>${esc(optionText(p))}</option>`).join('')}</select></label>`;
+  };
   const cardHtml = c => {
     const t = TF.types[c.type];
     return `<article class="card" data-card="${c.id}"><header>
       <button class="quiet grip" aria-label="${esc(TF.nameOf(c))}を並べ替え（上下キーでも移動）" title="ドラッグで並べ替え">⠿</button>
-      <input id="n-${c.id}" value="${esc(c.name)}" placeholder="${esc(t.name)}" aria-label="カードの名前" autocomplete="off">
-      <button class="quiet" data-del="${c.id}" aria-label="${esc(TF.nameOf(c))}を削除" title="削除">×</button></header>
+      <input id="n-${c.id}" value="${esc(c.name)}" placeholder="${esc(t.name)}" aria-label="カードの名前" autocomplete="off"><span class="num sub"></span>
+      <button class="quiet" data-del="${c.id}" aria-label="${esc(TF.nameOf(c))}を削除" title="削除">×</button></header>${parentHtml(c)}
       <textarea id="x-${c.id}" rows="2" aria-label="${esc(TF.nameOf(c))}の内容" placeholder="${esc(t.ask + (t.ex ? `\n例：${t.ex}` : ''))}">${esc(c.text)}</textarea></article>`;
   };
   // 未記入のときは、問いと例が隠れない高さにする
+  // 同じ種類が複数あるとき、図と同じ番号をカードにも出す
+  const paintNumbers = () => ticket.cards.forEach(c => {
+    const same = ticket.cards.filter(x => x.type === c.type);
+    main.querySelector(`[data-card="${c.id}"] .num`).textContent = same.length > 1 ? same.indexOf(c) + 1 : '';
+  });
   const fit = t => {
     const v = t.value;
     t.style.height = 'auto';
@@ -116,28 +129,40 @@
         : `<section class="start"><h2>どう考える？</h2><p class="sub">選ぶとカードが並びます。後から自由に増減できます。</p>${templateList()}<p style="margin-top:14px"><button class="quiet" data-act="add">カードを1枚ずつ選ぶ</button></p></section>`}
       <div class="row foot"><button data-act="${ticket.doneAt ? 'reopen' : 'done'}">${ticket.doneAt ? '進行中に戻す' : '完了にする'}</button><button data-act="copy">文章としてコピー</button><button class="quiet" data-act="delete">チケットを削除</button></div>`;
     main.querySelectorAll('textarea').forEach(fit);
+    paintNumbers();
+    mapSize.disconnect();
+    if ($('#scroll')) mapSize.observe($('#scroll'));
     paintMap();
   }
 
   // ---- 全体図 ----
   let edges = [];
-  const canvasSize = new ResizeObserver(() => drawEdges());
+  let mapWidth = 0;
+  const mapSize = new ResizeObserver(([e]) => { if (e.contentRect.width !== mapWidth) { mapWidth = e.contentRect.width; drawEdges(); } });
   function paintMap() {
     const canvas = $('#canvas');
     if (!canvas) return;
     const d = TF.diagram(ticket);
     edges = d.edges;
     canvas.innerHTML = `<svg id="edges" aria-hidden="true"><defs>${['', 'bad'].map(k => `<marker id="tip${k}" class="${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z"/></marker>`).join('')}</defs><g></g></svg>${d.html}`;
-    canvasSize.disconnect(); canvasSize.observe(canvas);
     drawEdges(); markActive();
   }
   // 図の中の配置はCSSに任せ、線だけを実際の位置から引く
   function drawEdges() {
     const canvas = $('#canvas');
     if (!canvas) return;
+    // 横にはみ出す図は、読める範囲（7割）まで縮めて全体を見せる
+    const g = canvas.querySelector('#edges g');
+    g.innerHTML = '';
+    canvas.style.cssText = '';
+    const need = canvas.scrollWidth, z = Math.max(0.7, Math.min(1, canvas.clientWidth / need));
+    if (z < 1) {
+      canvas.style.width = `${need}px`;
+      canvas.style.cssText += `;transform:scale(${z});transform-origin:0 0;margin:0 ${-need * (1 - z)}px ${-canvas.offsetHeight * (1 - z)}px 0`;
+    }
     const o = canvas.getBoundingClientRect();
-    const box = key => { const r = canvas.querySelector(`[data-key="${key}"]`)?.getBoundingClientRect(); return r && { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top, x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2 }; };
-    canvas.querySelector('#edges g').innerHTML = edges.map(([from, to, mode, look = '']) => {
+    const box = key => { const r = canvas.querySelector(`[data-key="${key}"]`)?.getBoundingClientRect(); return r && { l: (r.left - o.left) / z, r: (r.right - o.left) / z, t: (r.top - o.top) / z, b: (r.bottom - o.top) / z, x: (r.left - o.left + r.width / 2) / z, y: (r.top - o.top + r.height / 2) / z }; };
+    g.innerHTML = edges.map(([from, to, mode, look = '']) => {
       const a = box(from), b = box(to);
       if (!a || !b) return '';
       let d;
@@ -182,7 +207,7 @@
     if (view) ticket.view = view;
     if (!cards.length) { save(); viewTicket(); return toast('カードはそろっているので、全体図だけ切り替えました'); }
     const added = new Set(cards.map(c => c.id));
-    ticket.cards.push(...cards);
+    if (cards.length === 1) TF.insertCard(ticket, cards[0]); else { ticket.cards.push(...cards); TF.attach(ticket); }
     save(); viewTicket();
     reveal(cards[0].id);
     if (cards.length > 1) toast(`${cards.length}枚のカードを並べました`, () => change(id, t => { t.view = before; t.cards = t.cards.filter(c => !added.has(c.id) || TF.filled(c.text)); }));
@@ -211,7 +236,10 @@
     if (ev.target === dialog) return dialog.close();
     const d = ev.target.closest('button')?.dataset;
     if (!d) return;
-    if (d.node) reveal(d.node);
+    if (d.child) {
+      const p = ticket.cards.find(c => c.id === d.child);
+      addCards([{ ...TF.newCard(TF.childType(p)), parent: p.id }]);
+    } else if (d.node) reveal(d.node);
     else if (d.template) addCards(TF.missingCards(ticket, TF.templates.find(t => t.id === d.template)), d.template);
     else if (d.type) addCards([TF.newCard(d.type)]);
     else if (d.del) {
@@ -244,21 +272,26 @@
     const t = ev.target;
     if (t.tagName === 'TEXTAREA' && (t.value || !ev.isComposing)) fit(t);
     if (t.id === 'q') { query = t.value; return paintHits(); }
-    if (!ticket) return;
+    if (!ticket || 'parent' in t.dataset) return;
     const card = ticket.cards.find(c => c.id === t.closest('.card')?.dataset.card);
     if (t.id === 'title') ticket.title = t.value;
     else if (t.id === 'ref') { ticket.ref = t.value; const url = TF.link(t.value); $('#open').hidden = !url; $('#open').href = url; }
     else if (card) card[t.tagName === 'TEXTAREA' ? 'text' : 'name'] = t.value;
     else return;
     save();
-    if (card) paintMap();
+    if (card) { paintMap(); main.querySelectorAll(`[data-parent] option[value="${card.id}"]`).forEach(o => { o.textContent = optionText(card); }); }
   });
   main.addEventListener('focusin', ev => {
     const id = ev.target.closest('.card')?.dataset.card;
     if (id && id !== active) { active = id; markActive(); }
   });
   main.addEventListener('change', async ev => {
-    if (ev.target.id === 'view') { ticket.view = ev.target.value; save(); return paintMap(); }
+    if (ev.target.id === 'view') { ticket.view = ev.target.value; save(); viewTicket(); return $('#view').focus(); }
+    if ('parent' in ev.target.dataset) {
+      const id = ev.target.closest('.card').dataset.card;
+      ticket.cards.find(c => c.id === id).parent = ev.target.value;
+      save(); viewTicket(); return $(`#p-${id}`)?.focus({ preventScroll: true });
+    }
     if (ev.target.id === 'file' && ev.target.files[0]) runImport(await ev.target.files[0].text());
   });
 
@@ -267,7 +300,8 @@
     const order = [...main.querySelectorAll('.card')].map(x => x.dataset.card);
     if (order.every((id, i) => ticket.cards[i].id === id)) return;
     ticket.cards.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-    save(); paintMap();
+    save(); paintMap(); paintNumbers();
+    main.querySelectorAll('[data-parent] option').forEach(o => { const p = ticket.cards.find(c => c.id === o.value); if (p) o.textContent = optionText(p); });
   }
   main.addEventListener('pointerdown', ev => {
     const card = ev.button === 0 && ev.target.classList.contains('grip') && ev.target.closest('.card');

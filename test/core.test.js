@@ -89,13 +89,31 @@ test('全体図: どの型でも全カードが1回だけ現れ、線の両端�
   }
 });
 
-test('全体図: 一部のカードを消しても線が途切れない', () => {
-  const t = TF.newTicket('x');
-  t.cards = ['problem', 'hypothesis', 'hypothesis', 'test', 'conclusion'].map(TF.newCard);
-  t.view = 'hypothesis';
-  const [p, h1, h2, v, c] = t.cards.map(x => x.id);
-  assert.deepEqual(TF.diagram(t).edges.map(e => e.slice(0, 2)), [[p, h1], [p, h2], [h1, v], [v, c]]);
-  assert.match(TF.diagram(t).html, /検証カードなし/);
+test('つながり: 未設定なら順に割り当て、上の階層がなければ飛ばしてつなぐ', () => {
+  const t = TF.normalize({ id: 'a', view: 'hypothesis', cards: ['problem', 'hypothesis', 'hypothesis', 'test', 'test', 'test', 'conclusion'].map((type, i) => ({ id: `c${i}`, type })) });
+  assert.deepEqual(t.cards.map(c => TF.parentOf(t, c)?.id), [undefined, 'c0', 'c0', 'c1', 'c2', 'c2', undefined]);
+  assert.deepEqual(TF.diagram(t).edges.map(e => e.slice(0, 2).join('>')).sort(), ['c0>c1', 'c0>c2', 'c1>c3', 'c2>c4', 'c2>c5', 'c3>g-end', 'c4>g-end', 'c5>g-end']);
+});
+
+test('つながり: 論点ごとに仮説を足せ、一覧でもまとまりの直後に入る', () => {
+  const t = TF.normalize({ id: 'a', view: 'hypothesis', cards: ['issue', 'hypothesis', 'test', 'issue', 'conclusion'].map((type, i) => ({ id: `c${i}`, type, text: 'x' })) });
+  const add = (type, id, parent = '') => TF.insertCard(t, { ...TF.newCard(type), id, parent, text: 'x' });
+  add('hypothesis', 'h2'); // 仮説のない論点2へ
+  add('hypothesis', 'h3', 'c0');
+  add('test', 't2', 'c1');
+  assert.deepEqual(t.cards.map(c => c.id), ['c0', 'c1', 'c2', 't2', 'h3', 'c3', 'h2', 'c4']);
+  assert.equal(TF.parentOf(t, t.cards[6]).id, 'c3');
+  assert.match(TF.toMarkdown(t), /## 仮説 3（論点 2について）/);
+});
+
+test('つながり: 親を消しても別の親へ勝手に移さず、戻せば元どおり', () => {
+  const t = TF.normalize({ id: 'a', view: 'hypothesis', cards: [{ id: 'h1', type: 'hypothesis' }, { id: 'h2', type: 'hypothesis' }, { id: 't1', type: 'test', parent: 'h2' }] });
+  const [gone] = t.cards.splice(1, 1);
+  const again = TF.normalize(JSON.parse(JSON.stringify(t)));
+  assert.equal(TF.parentOf(again, again.cards[1]), null);
+  assert.match(TF.diagram(again).html, /つながる先が未指定/);
+  again.cards.splice(1, 0, gone);
+  assert.equal(TF.parentOf(again, again.cards[2]).id, 'h2');
 });
 
 test('全体図: 指定がなければ近い型を選ぶ。不正な指定は無視する', () => {
