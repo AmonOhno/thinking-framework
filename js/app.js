@@ -60,6 +60,7 @@
 
   function viewList() {
     const any = store.all().length;
+    main.className = '';
     main.innerHTML = `<h1>チケット</h1>
       <form class="new" id="new"><input id="new-title" placeholder="いま取り組むチケット名" aria-label="チケット名" autocomplete="off" required><button class="solid">作る</button></form>
       ${any > 5 || query ? `<p style="margin-bottom:20px"><input id="q" type="search" placeholder="探す" aria-label="チケットを探す" value="${esc(query)}"></p>` : ''}
@@ -105,14 +106,69 @@
 
   function viewTicket() {
     const url = TF.link(ticket.ref);
+    main.className = ticket.cards.length ? 'wide-main' : '';
     main.innerHTML = `<a href="#start" class="sub">← チケット一覧</a>
       <textarea id="title" class="title" rows="1" placeholder="チケット名" aria-label="チケット名">${esc(ticket.title)}</textarea>
       <div class="ref"><input id="ref" value="${esc(ticket.ref)}" placeholder="チケット番号やURL（任意）" aria-label="チケット番号やURL" autocomplete="off"><a id="open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${url ? '' : ' hidden'}>開く</a></div>
       ${ticket.cards.length
-        ? `<div id="cards">${ticket.cards.map(cardHtml).join('')}</div><div class="row add"><button class="solid" data-act="add">カードを追加</button><button data-act="template">テンプレートを追加</button></div>`
+        ? `<div class="work"><section class="map" aria-label="全体図"><header><label for="view" class="sub">全体図</label><select id="view">${[...TF.templates, { id: 'flow', name: 'カードの並び順' }].map(t => `<option value="${t.id}"${t.id === TF.viewOf(ticket) ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></header><div id="scroll"><div id="canvas"></div></div></section>
+          <div><div id="cards">${ticket.cards.map(cardHtml).join('')}</div><div class="row add"><button class="solid" data-act="add">カードを追加</button><button data-act="template">テンプレートを追加</button></div></div></div>`
         : `<section class="start"><h2>どう考える？</h2><p class="sub">選ぶとカードが並びます。後から自由に増減できます。</p>${templateList()}<p style="margin-top:14px"><button class="quiet" data-act="add">カードを1枚ずつ選ぶ</button></p></section>`}
       <div class="row foot"><button data-act="${ticket.doneAt ? 'reopen' : 'done'}">${ticket.doneAt ? '進行中に戻す' : '完了にする'}</button><button data-act="copy">文章としてコピー</button><button class="quiet" data-act="delete">チケットを削除</button></div>`;
     main.querySelectorAll('textarea').forEach(fit);
+    paintMap();
+  }
+
+  // ---- 全体図 ----
+  let edges = [];
+  const canvasSize = new ResizeObserver(() => drawEdges());
+  function paintMap() {
+    const canvas = $('#canvas');
+    if (!canvas) return;
+    const d = TF.diagram(ticket);
+    edges = d.edges;
+    canvas.innerHTML = `<svg id="edges" aria-hidden="true"><defs>${['', 'bad'].map(k => `<marker id="tip${k}" class="${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z"/></marker>`).join('')}</defs><g></g></svg>${d.html}`;
+    canvasSize.disconnect(); canvasSize.observe(canvas);
+    drawEdges(); markActive();
+  }
+  // 図の中の配置はCSSに任せ、線だけを実際の位置から引く
+  function drawEdges() {
+    const canvas = $('#canvas');
+    if (!canvas) return;
+    const o = canvas.getBoundingClientRect();
+    const box = key => { const r = canvas.querySelector(`[data-key="${key}"]`)?.getBoundingClientRect(); return r && { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top, x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2 }; };
+    canvas.querySelector('#edges g').innerHTML = edges.map(([from, to, mode, look = '']) => {
+      const a = box(from), b = box(to);
+      if (!a || !b) return '';
+      let d;
+      if (mode === 'v') {
+        const down = b.y > a.y, y1 = down ? a.b : a.t, y2 = down ? b.t - 2 : b.b + 2, m = (y1 + y2) / 2;
+        d = `M${a.x} ${y1}C${a.x} ${m} ${b.x} ${m} ${b.x} ${y2}`;
+      } else if (mode === 'h') {
+        const right = b.x > a.x, x1 = right ? a.r : a.l, x2 = right ? b.l - 2 : b.r + 2, m = (x1 + x2) / 2;
+        d = `M${x1 + (look === 'both' ? 2 : 0)} ${a.y}C${m} ${a.y} ${m} ${b.y} ${x2} ${b.y}`;
+      } else if (mode === 'step') d = `M${a.l + 9} ${a.b}V${b.y}H${b.l - 2}`;
+      else d = b.y > a.y ? `M${a.r} ${a.y}Q${b.x} ${a.y} ${b.x} ${b.t - 2}` : `M${a.x} ${a.t}Q${a.x} ${b.y} ${b.l - 2} ${b.y}`;
+      const tip = `url(#tip${look === 'bad' ? 'bad' : ''})`;
+      return `<path class="${look}" d="${d}"${look === 'plain' ? '' : ` marker-end="${tip}"`}${look === 'both' ? ` marker-start="${tip}"` : ''}/>`;
+    }).join('');
+  }
+  let active = '';
+  function markActive() {
+    const scroll = $('#scroll');
+    if (!scroll) return;
+    scroll.querySelectorAll('.node').forEach(n => n.classList.toggle('active', n.dataset.node === active));
+    const n = scroll.querySelector('.node.active');
+    if (!n) return;
+    // 図の中だけを動かし、ページは動かさない
+    const s = scroll.getBoundingClientRect(), r = n.getBoundingClientRect();
+    if (r.top < s.top || r.bottom > s.bottom) scroll.scrollTop += r.top - s.top - (s.height - r.height) / 2;
+    if (r.left < s.left || r.right > s.right) scroll.scrollLeft += r.left - s.left - (s.width - r.width) / 2;
+  }
+  function reveal(id) {
+    const x = $(`#x-${id}`);
+    x.focus({ preventScroll: true });
+    x.closest('.card').scrollIntoView({ block: 'start' });
   }
 
   function openDialog(title, body) {
@@ -120,16 +176,16 @@
     dialog.showModal();
   }
 
-  function addCards(cards) {
+  function addCards(cards, view) {
     if (dialog.open) dialog.close();
-    if (!cards.length) return toast('このテンプレートのカードは、すでにそろっています');
-    const id = ticket.id, added = new Set(cards.map(c => c.id));
+    const { id, view: before } = ticket;
+    if (view) ticket.view = view;
+    if (!cards.length) { save(); viewTicket(); return toast('カードはそろっているので、全体図だけ切り替えました'); }
+    const added = new Set(cards.map(c => c.id));
     ticket.cards.push(...cards);
     save(); viewTicket();
-    const x = $(`#x-${cards[0].id}`);
-    x.focus({ preventScroll: true });
-    x.closest('.card').scrollIntoView({ block: 'center' });
-    if (cards.length > 1) toast(`${cards.length}枚のカードを並べました`, () => change(id, t => { t.cards = t.cards.filter(c => !added.has(c.id) || TF.filled(c.text)); }));
+    reveal(cards[0].id);
+    if (cards.length > 1) toast(`${cards.length}枚のカードを並べました`, () => change(id, t => { t.view = before; t.cards = t.cards.filter(c => !added.has(c.id) || TF.filled(c.text)); }));
   }
 
   const actions = {
@@ -155,7 +211,8 @@
     if (ev.target === dialog) return dialog.close();
     const d = ev.target.closest('button')?.dataset;
     if (!d) return;
-    if (d.template) addCards(TF.missingCards(ticket, TF.templates.find(t => t.id === d.template)));
+    if (d.node) reveal(d.node);
+    else if (d.template) addCards(TF.missingCards(ticket, TF.templates.find(t => t.id === d.template)), d.template);
     else if (d.type) addCards([TF.newCard(d.type)]);
     else if (d.del) {
       const i = ticket.cards.findIndex(c => c.id === d.del), [gone] = ticket.cards.splice(i, 1), { id } = ticket;
@@ -194,8 +251,14 @@
     else if (card) card[t.tagName === 'TEXTAREA' ? 'text' : 'name'] = t.value;
     else return;
     save();
+    if (card) paintMap();
+  });
+  main.addEventListener('focusin', ev => {
+    const id = ev.target.closest('.card')?.dataset.card;
+    if (id && id !== active) { active = id; markActive(); }
   });
   main.addEventListener('change', async ev => {
+    if (ev.target.id === 'view') { ticket.view = ev.target.value; save(); return paintMap(); }
     if (ev.target.id === 'file' && ev.target.files[0]) runImport(await ev.target.files[0].text());
   });
 
@@ -204,7 +267,7 @@
     const order = [...main.querySelectorAll('.card')].map(x => x.dataset.card);
     if (order.every((id, i) => ticket.cards[i].id === id)) return;
     ticket.cards.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-    save();
+    save(); paintMap();
   }
   main.addEventListener('pointerdown', ev => {
     const card = ev.button === 0 && ev.target.classList.contains('grip') && ev.target.closest('.card');

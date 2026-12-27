@@ -24,7 +24,7 @@
       return { id, type, name: typeof c.name === 'string' ? c.name : TF.types[type].name, text: str(c.text) };
     });
     const createdAt = date(raw.createdAt) || new Date().toISOString();
-    return { id: raw.id, title: str(raw.title), ref: str(raw.ref), createdAt, updatedAt: date(raw.updatedAt) || createdAt, doneAt: date(raw.doneAt), cards };
+    return { id: raw.id, title: str(raw.title), ref: str(raw.ref), view: TF.templates.some(t => t.id === raw.view) || raw.view === 'flow' ? raw.view : '', createdAt, updatedAt: date(raw.updatedAt) || createdAt, doneAt: date(raw.doneAt), cards };
   }
   const newTicket = title => normalize({ id: uid(), title, cards: [] });
 

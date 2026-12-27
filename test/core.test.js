@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 require('../js/frameworks.js');
 require('../js/legacy.js');
 require('../js/core.js');
+require('../js/diagram.js');
 const TF = globalThis.TF;
 
 const memory = () => {
@@ -73,4 +74,41 @@ test('バックアップ: 新しい方を残す。旧形式も読める', () => 
   assert.equal(a.get(t.id).title, '新');
   assert.equal(a.importJson(JSON.stringify({ app: 'thinking-framework', version: 1, entries: [{ id: 'y1', fw: 'ywt', data: { did: 'した' } }, null] })).added, 1);
   assert.throws(() => a.importJson('{"tickets":[]}'));
+});
+
+test('全体図: どの型でも全カードが1回だけ現れ、線の両端が存在する', () => {
+  assert.deepEqual(TF.views, [...TF.templates.map(t => t.id), 'flow']);
+  for (const view of TF.views) for (const n of [0, 1, 3]) {
+    const t = TF.newTicket('x');
+    t.view = view;
+    t.cards = Object.keys(TF.types).flatMap(type => Array.from({ length: n }, () => ({ ...TF.newCard(type), text: '<i>あ</i>：い、う' })));
+    const { html, edges } = TF.diagram(t);
+    assert.deepEqual([...html.matchAll(/data-node="(\w+)"/g)].map(m => m[1]).sort(), t.cards.map(c => c.id).sort(), view);
+    assert.ok(!html.includes('<i>'));
+    for (const [a, b] of edges) assert.ok(html.includes(`data-key="${a}"`) && html.includes(`data-key="${b}"`), view);
+  }
+});
+
+test('全体図: 一部のカードを消しても線が途切れない', () => {
+  const t = TF.newTicket('x');
+  t.cards = ['problem', 'hypothesis', 'hypothesis', 'test', 'conclusion'].map(TF.newCard);
+  t.view = 'hypothesis';
+  const [p, h1, h2, v, c] = t.cards.map(x => x.id);
+  assert.deepEqual(TF.diagram(t).edges.map(e => e.slice(0, 2)), [[p, h1], [p, h2], [h1, v], [v, c]]);
+  assert.match(TF.diagram(t).html, /検証カードなし/);
+});
+
+test('全体図: 指定がなければ近い型を選ぶ。不正な指定は無視する', () => {
+  for (const tpl of TF.templates) { const t = TF.newTicket('x'); t.cards = tpl.cards.map(TF.newCard); assert.equal(TF.viewOf(t), tpl.id); }
+  const t = TF.newTicket('x'); t.cards = [TF.newCard('memo')];
+  assert.equal(TF.viewOf(t), 'flow');
+  assert.equal(TF.normalize({ id: 'a', cards: [], view: 'constructor' }).view, '');
+  assert.equal(TF.normalize({ id: 'a', cards: [], view: 'ywt' }).view, 'ywt');
+});
+
+test('全体図: ロジックツリーの内訳と、選んだ候補に色がつく', () => {
+  const t = TF.normalize({ id: 'a', view: 'logic-tree', cards: [{ type: 'branch', text: '客数：新規客、再来店' }, { type: 'focus', text: '再来店を増やす' }] });
+  assert.match(TF.diagram(t).html, /<li>新規客<\/li><li class="on">再来店<\/li>/);
+  const d = TF.normalize({ id: 'b', view: 'decision', cards: [{ type: 'option', text: 'ツールA：速い' }, { type: 'option', text: 'ツールB' }, { type: 'decision', text: 'ツールBにする' }] });
+  assert.equal((TF.diagram(d).html.match(/node on/g) || []).length, 1);
 });
