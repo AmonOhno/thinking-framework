@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 require('../js/frameworks.js');
 require('../js/legacy.js');
+require('../js/graph.js');
 require('../js/core.js');
 require('../js/diagram.js');
 require('../js/export.js');
@@ -45,9 +46,9 @@ test('normalize: 不正な入力を受け付けない', () => {
 });
 
 test('リンクは http(s) だけ', () => {
-  assert.equal(TF.link(' https://example.com/1 '), 'https://example.com/1');
-  assert.equal(TF.link('javascript:alert(1)'), '');
-  assert.equal(TF.link('ABC-1'), '');
+  assert.equal(TF.refUrl(' https://example.com/1 '), 'https://example.com/1');
+  assert.equal(TF.refUrl('javascript:alert(1)'), '');
+  assert.equal(TF.refUrl('ABC-1'), '');
 });
 
 test('旧データ: 内容を失わずカードに移し、削除後に復活しない', () => {
@@ -77,12 +78,16 @@ test('バックアップ: 新しい方を残す。旧形式も読める', () => 
   assert.throws(() => a.importJson('{"tickets":[]}'));
 });
 
+const make = (id, base = 'hypothesis') => { const t = TF.newTicket('x'); t.base = base; t.view = TF.viewFor(base); TF.addCards(t, TF.missingCards(t, template(id || base))); return t; };
+const shape = t => t.cards.map(c => `${c.type}<${c.parents.map(p => t.cards.findIndex(x => x.id === p)).join(',')}`);
+
 test('全体図: どの型でも全カードが1回だけ現れ、線の両端が存在する', () => {
-  assert.deepEqual(TF.views, [...TF.templates.map(t => t.id), 'flow']);
+  assert.deepEqual([...TF.views].sort(), [...TF.FORMS, 'free'].sort());
   for (const view of TF.views) for (const n of [0, 1, 3]) {
     const t = TF.newTicket('x');
+    t.base = view === 'free' ? 'hypothesis' : view;
+    TF.addCards(t, Object.keys(TF.types).flatMap(type => Array.from({ length: n }, () => ({ ...TF.newCard(type), text: '<i>あ</i>：い、う' }))));
     t.view = view;
-    t.cards = Object.keys(TF.types).flatMap(type => Array.from({ length: n }, () => ({ ...TF.newCard(type), text: '<i>あ</i>：い、う' })));
     const { html, edges } = TF.diagram(t);
     assert.deepEqual([...html.matchAll(/data-node="(\w+)"/g)].map(m => m[1]).sort(), t.cards.map(c => c.id).sort(), view);
     assert.ok(!html.includes('<i>'));
@@ -90,39 +95,117 @@ test('全体図: どの型でも全カードが1回だけ現れ、線の両端�
   }
 });
 
-test('つながり: 未設定なら順に割り当て、上の階層がなければ飛ばしてつなぐ', () => {
-  const t = TF.normalize({ id: 'a', view: 'hypothesis', cards: ['problem', 'hypothesis', 'hypothesis', 'test', 'test', 'test', 'conclusion'].map((type, i) => ({ id: `c${i}`, type })) });
-  assert.deepEqual(t.cards.map(c => TF.parentOf(t, c)?.id), [undefined, 'c0', 'c0', 'c1', 'c2', 'c2', undefined]);
-  assert.deepEqual(TF.diagram(t).edges.map(e => e.slice(0, 2).join('>')).sort(), ['c0>c1', 'c0>c2', 'c1>c3', 'c2>c4', 'c2>c5', 'c3>g-end', 'c4>g-end', 'c5>g-end']);
+test('つながり: テンプレートの初期状態', () => {
+  assert.deepEqual(shape(make('', 'hypothesis')), ['goal<', 'problem<0', 'issue<1', 'hypothesis<2', 'test<3', 'conclusion<4']);
+  assert.deepEqual(shape(make('', 'five-whys')), ['event<', 'why<0', 'why<1', 'why<2', 'root<3', 'measure<4']);
+  assert.deepEqual(shape(make('', 'pyramid')), ['audience<', 'conclusion<0', 'reason<1', 'reason<1', 'reason<1', 'objection<2,3,4']);
 });
 
-test('つながり: 論点ごとに仮説を足せ、一覧でもまとまりの直後に入る', () => {
-  const t = TF.normalize({ id: 'a', view: 'hypothesis', cards: ['issue', 'hypothesis', 'test', 'issue', 'conclusion'].map((type, i) => ({ id: `c${i}`, type, text: 'x' })) });
-  const add = (type, id, parent = '') => TF.insertCard(t, { ...TF.newCard(type), id, parent, text: 'x' });
-  add('hypothesis', 'h2'); // 仮説のない論点2へ
-  add('hypothesis', 'h3', 'c0');
-  add('test', 't2', 'c1');
-  assert.deepEqual(t.cards.map(c => c.id), ['c0', 'c1', 'c2', 't2', 'h3', 'c3', 'h2', 'c4']);
-  assert.equal(TF.parentOf(t, t.cards[6]).id, 'c3');
-  assert.match(TF.toMarkdown(t), /## 仮説 3（論点 2について）/);
+test('つながり: 枝を足すと親の直後に入り、結論は新しい末端も受ける', () => {
+  const t = make(), issue = t.cards[2], hyp = TF.newCard('hypothesis');
+  TF.addCards(t, [hyp], issue.id);
+  assert.deepEqual(shape(t), ['goal<', 'problem<0', 'issue<1', 'hypothesis<2', 'test<3', 'hypothesis<2', 'conclusion<4,5']);
+  TF.addCards(t, [TF.newCard('test')], hyp.id);
+  assert.deepEqual(shape(t).at(-1), 'conclusion<4,6');
 });
 
-test('つながり: 親を消しても別の親へ勝手に移さず、戻せば元どおり', () => {
-  const t = TF.normalize({ id: 'a', view: 'hypothesis', cards: [{ id: 'h1', type: 'hypothesis' }, { id: 'h2', type: 'hypothesis' }, { id: 't1', type: 'test', parent: 'h2' }] });
-  const [gone] = t.cards.splice(1, 1);
-  const again = TF.normalize(JSON.parse(JSON.stringify(t)));
-  assert.equal(TF.parentOf(again, again.cards[1]), null);
-  assert.match(TF.diagram(again).html, /つながる先が未指定/);
-  again.cards.splice(1, 0, gone);
-  assert.equal(TF.parentOf(again, again.cards[2]).id, 'h2');
+test('つなぎ替え: 任意のカードの下に付き、循環は作れず、元に戻せる', () => {
+  const t = make('', 'pyramid'), [who, , r1, r2] = t.cards, before = TF.snapshot(t), start = shape(t);
+  TF.setParents(t, r2.id, [r1.id]);
+  assert.equal(t.view, 'free');
+  assert.deepEqual(r2.parents, [r1.id]);
+  assert.equal(TF.canLink(t, who.id, r2.id), false);
+  TF.setParents(t, who.id, [r2.id]);
+  assert.deepEqual(who.parents, []);
+  TF.restore(t, before);
+  assert.equal(t.view, 'pyramid');
+  assert.deepEqual(shape(t), start);
 });
 
-test('全体図: 指定がなければ近い型を選ぶ。不正な指定は無視する', () => {
-  for (const tpl of TF.templates) { const t = TF.newTicket('x'); t.cards = tpl.cards.map(TF.newCard); assert.equal(TF.viewOf(t), tpl.id); }
-  const t = TF.newTicket('x'); t.cards = [TF.newCard('memo')];
-  assert.equal(TF.viewOf(t), 'flow');
-  assert.equal(TF.normalize({ id: 'a', cards: [], view: 'constructor' }).view, '');
-  assert.equal(TF.normalize({ id: 'a', cards: [], view: 'ywt' }).view, 'ywt');
+test('つなぎ替え: 手で決めた結論のつながりは、枝を足しても変えない', () => {
+  const t = make(), [goal, , issue, , , end] = t.cards;
+  TF.setParents(t, end.id, [goal.id]);
+  TF.addCards(t, [TF.newCard('hypothesis')], issue.id);
+  assert.deepEqual(end.parents, [goal.id]);
+});
+
+test('削除: 下のカードは残り、別の親へ勝手に移らない。戻せば元どおり', () => {
+  const t = make('', 'five-whys'), start = shape(t), before = TF.snapshot(t), gone = t.cards[2];
+  TF.removeCard(t, gone.id);
+  assert.deepEqual(shape(t), ['event<', 'why<0', 'why<', 'root<1,2', 'measure<3']);
+  t.cards.splice(2, 0, gone);
+  TF.restore(t, before);
+  assert.deepEqual(shape(t), start);
+});
+
+test('配置: 同じ段のカードが重ならず、合流は全体の下に来る', () => {
+  const t = make();
+  for (let i = 0; i < 3; i++) TF.addCards(t, [TF.newCard('hypothesis')], t.cards[2].id);
+  TF.addCards(t, [TF.newCard('conclusion')]);
+  TF.addCards(t, [TF.newCard('memo')]);
+  const { at, rest, width } = TF.layout(t.cards, { w: 100, h: () => 40, gx: 16, gy: 30 });
+  const all = [...at.values()];
+  for (const a of all) { assert.ok(a.x >= 0 && a.x + 100 <= width); for (const b of all) assert.ok(a === b || a.level !== b.level || Math.abs(a.x - b.x) >= 116); }
+  const deepest = Math.max(...all.map(a => a.level));
+  assert.ok(t.cards.filter(c => c.type === 'conclusion').every(c => at.get(c.id).level === deepest));
+  assert.deepEqual(rest, [t.cards.find(c => c.type === 'memo').id]);
+});
+
+test('並べ替え: 階層順と枝順。図の左右は変わらない', () => {
+  const t = make(), h2 = TF.newCard('hypothesis');
+  TF.addCards(t, [h2], t.cards[2].id);
+  TF.addCards(t, [TF.newCard('test')], h2.id);
+  const types = () => t.cards.map(c => c.type), branch = types();
+  t.cards.reverse(); t.cards.sort((a, b) => (a === h2) - (b === h2));
+  TF.sortCards(t, 'level');
+  assert.deepEqual(types(), ['goal', 'problem', 'issue', 'hypothesis', 'hypothesis', 'test', 'test', 'conclusion']);
+  const x = c => TF.layout(t.cards).at.get(c.id).x, side = x(t.cards[3]) < x(t.cards[4]);
+  TF.sortCards(t, 'branch');
+  assert.deepEqual(types(), branch);
+  assert.ok(side);
+});
+
+test('以前のチケット: 図と親の指定を引き継ぐ。並び順の図は一列につなぐ', () => {
+  const old = (view, cards) => TF.normalize({ id: 'a', view, cards });
+  const h = old('hypothesis', [{ id: 'i1', type: 'issue' }, { id: 'i2', type: 'issue' }, { id: 'h1', type: 'hypothesis', parent: 'i2' }, { id: 'h2', type: 'hypothesis', parent: 'i2' }, { id: 'c', type: 'conclusion' }]);
+  assert.equal(h.view, 'free');
+  assert.deepEqual(h.cards.map(c => c.parents), [[], [], ['i2'], ['i2'], ['i1', 'h1', 'h2']]);
+  assert.deepEqual(old('flow', [{ id: 'a', type: 'memo' }, { id: 'b', type: 'fact' }]).cards[1].parents, ['a']);
+  assert.equal(old('ywt', [{ type: 'did' }]).view, 'ywt');
+  assert.equal(old('', TF.templates[5].cards.map(type => ({ type }))).view, 'pyramid');
+});
+
+test('normalize: 存在しない親と循環を取り除き、二度通しても変わらない', () => {
+  const t = TF.normalize({ id: 'a', view: 'constructor', folder: '<b>', cards: [{ id: 'x', parents: ['y', 'x', 'none'] }, { id: 'y', parents: ['x', 'x'] }] });
+  assert.deepEqual([t.view, t.folder], ['free', '']);
+  assert.equal(t.cards[0].parents.length + t.cards[1].parents.length, 1);
+  assert.deepEqual(TF.normalize(JSON.parse(JSON.stringify(t))), t);
+});
+
+test('リンク: URLだけを切り出し、文章は変えない', () => {
+  const text = '資料は https://example.com/a_(b)?x=1。\n(https://example.com/c) と「http://a.jp」、javascript:alert(1)';
+  const parts = TF.linkify(text);
+  assert.equal(parts.map(p => p.text).join(''), text);
+  assert.deepEqual(parts.filter(p => p.url).map(p => p.url), ['https://example.com/a_(b)?x=1', 'https://example.com/c', 'http://a.jp']);
+});
+
+test('一覧の並べ替え', () => {
+  const t = (title, c, u) => ({ title, createdAt: `2026-01-0${c}T00:00:00Z`, updatedAt: `2026-01-0${u}T00:00:00Z` });
+  const list = [t('案件10', 1, 3), t('案件2', 2, 1), t('あ', 3, 2)], names = (k, asc) => TF.sortTickets(list, k, asc).map(x => x.title);
+  assert.deepEqual(names('updated', false), ['案件10', 'あ', '案件2']);
+  assert.deepEqual(names('created', true), ['案件10', '案件2', 'あ']);
+  assert.deepEqual(names('name', true).slice(-2), ['案件2', '案件10']);
+});
+
+test('フォルダ: バックアップで移り、壊れたデータは無視する', () => {
+  const a = TF.createStore(memory()), b = TF.createStore(memory());
+  a.putFolders([{ id: 'f1', name: ' 営業 ' }, { id: '<x>', name: 'x' }, null]);
+  assert.deepEqual(a.folders(), [{ id: 'f1', name: '営業' }]);
+  a.put({ ...TF.newTicket('x'), folder: 'f1' });
+  b.putFolders([{ id: 'f1', name: '改名済み' }]);
+  b.importJson(a.exportJson());
+  assert.deepEqual(b.folders(), [{ id: 'f1', name: '改名済み' }]);
+  assert.equal(b.all()[0].folder, 'f1');
 });
 
 test('全体図: ロジックツリーの内訳と、選んだ候補に色がつく', () => {
@@ -132,7 +215,7 @@ test('全体図: ロジックツリーの内訳と、選んだ候補に色がつ
   assert.equal((TF.diagram(d).html.match(/node on/g) || []).length, 1);
 });
 
-const scene = more => ({ view: 'hypothesis', w: 300, h: 200, groups: [], leaves: [], notes: [], pyramid: null, texts: [], ...more,
+const scene = more => ({ view: 'free', w: 300, h: 200, groups: [], leaves: [], notes: [], pyramid: null, texts: [], ...more,
   nodes: [['a', '論点', '<b>"1"</b> & [x]\n2行目'], ['b', '仮説', '面倒']].map(([key, label, text], i) => ({ key, label, text, kind: 'plain', empty: false, x: 0, y: i * 90, w: 100, h: 50 })),
   edges: [{ from: 'a', to: 'b', mode: 'v', look: '', up: false, d: 'M0 0' }] });
 

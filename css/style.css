@@ -121,21 +121,14 @@ select:hover{border-color:var(--line)}
 .cycle .stage{justify-content:start}
 .work .card{scroll-margin-top:16px}
 
-/* つながりのある木（仮説思考） */
-.kids{display:flex;justify-content:safe center;align-items:flex-start;gap:16px}
-.sub>.kids{width:100%}
-.kids>.sub,.sub>.sub{flex:var(--w) 1 0;min-width:calc(var(--w)*var(--leaf) + (var(--w) - 1)*16px)}
-#canvas{--leaf:128px}
-div.sub{display:flex;flex-direction:column;align-items:center;gap:var(--gap);color:inherit}
-.cell{position:relative;width:100%;max-width:220px}
+/* 自由な形の図 */
+.free{position:relative;width:100%}
+.free .cell{position:absolute}
+.cell{position:relative}
 .has-plus .node small{padding-right:46px;line-height:26px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.sub .gap{position:relative;z-index:2;padding:2px 6px;background:var(--card)}
 .plus{position:absolute;top:4px;right:4px;min-height:26px;padding:0 6px;border:0;border-radius:6px;font-size:12px;line-height:26px;color:var(--sub);background:var(--bg);z-index:2}
 .plus::after{content:"";position:absolute;inset:-6px}
 .plus:hover{background:var(--mint);color:var(--ink)}
-.group.many{align-self:center;padding:10px;border-radius:12px;background:var(--bg)}
-.parent{display:flex;align-items:center;gap:8px;padding:0 16px 4px 48px}
-.parent span{flex:none}.parent select{width:100%;font-weight:400;font-size:14px;border-color:var(--line);text-overflow:ellipsis}
 
 /* 狭い画面では、図を上に固定して下でカードを書く */
 @media(max-width:779px){
@@ -146,7 +139,6 @@ div.sub{display:flex;flex-direction:column;align-items:center;gap:var(--gap);col
   #canvas{--gap:20px}
   .cols{column-gap:14px}
   .node{padding:4px 8px}.node span{-webkit-line-clamp:1;font-size:13px}
-  #canvas{--leaf:112px}.parent{padding-left:16px}
   .stairs{gap:8px}.tree{gap:20px}.branch{gap:14px}.tree>.stage{gap:10px}
   .pyramid{padding-top:22px}.cycle{gap:30px 36px}
   .work .card{scroll-margin-top:calc(36vh + 12px)}
@@ -154,9 +146,56 @@ div.sub{display:flex;flex-direction:column;align-items:center;gap:var(--gap);col
 
 /* 書き出し用に画面外で描く図。文字は省略しない */
 .exporting{position:absolute;left:-9999px;top:0;width:820px;color-scheme:light;color:var(--ink);background:#fff;visibility:hidden}
-.exporting .canvas{--gap:34px;--leaf:170px}
+.exporting .canvas{--gap:34px}
 .exporting .node{padding:7px 11px}
 .exporting .node span{display:block;-webkit-line-clamp:none;font-size:14px;overflow:visible}
-.exporting .has-plus .node small{padding-right:0;line-height:inherit}
+.exporting .has-plus .node small{padding-right:0;line-height:inherit;white-space:normal;overflow:visible}
+.exporting .cols{grid-template-columns:repeat(var(--n),minmax(170px,240px))}
+.exporting .wide .cols{grid-template-columns:repeat(var(--n),minmax(170px,1fr))}
+.exporting .rest{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.exporting.long{width:1100px}
+.exporting.long .cols,.exporting.long .pyramid .cols:first-child{grid-template-columns:repeat(var(--n),minmax(300px,380px))}
+.exporting.long .cycle{grid-template-columns:repeat(2,380px)}.exporting.long .cycle .did{width:380px}
+.exporting.long .stairs>div{max-width:640px}
+.exporting.long .rest{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
 .exporting .plus{display:none}
-.exporting.short .node span{display:-webkit-box;-webkit-line-clamp:6;overflow:hidden}
+
+/* つなぎ替えのドラッグ */
+.map .hint{margin-left:auto;font-size:13px;text-align:right}
+.hint span:nth-child(2){display:none}
+@media(pointer:coarse){.hint span:first-child{display:none}.hint span:nth-child(2){display:inline}}
+#canvas .node{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.dragging,.dragging *{cursor:grabbing!important}
+.ghost{position:fixed;left:0;top:0;z-index:9;pointer-events:none;max-width:240px;padding:6px 12px;border-radius:9px;background:var(--solid);color:var(--on-solid);font-size:14px;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.drop{outline:3px solid var(--focus)!important;outline-offset:2px}
+#scroll.drop,#scroll.nodrop{outline-offset:-4px;outline-width:2px!important;outline-style:dashed!important}
+.node.nodrop{opacity:.45}
+.link{display:block;min-height:32px;margin:-6px 0 2px 38px;padding:4px 10px;font-size:14px;text-align:left;max-width:calc(100% - 48px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.checks{margin:10px 0 18px}
+.checks label{display:flex;gap:12px;align-items:center;min-height:44px;padding:6px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.checks input{flex:none;width:20px;min-height:20px;height:20px;accent-color:var(--focus)}
+.checks span{overflow-wrap:anywhere}
+
+/* 本文中のURL */
+.text{position:relative}
+.card .text textarea{overflow-wrap:break-word;white-space:pre-wrap}
+.links{position:absolute;inset:0;padding:0 16px 0 48px;border:1px solid transparent;white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none;color:transparent;overflow:hidden}
+.links a{pointer-events:auto;color:light-dark(#0a5fb4,#8ec5ff);background:var(--card)}
+.text textarea:focus+.links{visibility:hidden}
+@media(max-width:480px){.links{padding-left:16px}}
+
+/* 並べ替えとフォルダ */
+.sort{display:flex;align-items:center;margin:-8px 0 6px}
+.sort button{padding-inline:12px;text-decoration:underline;text-underline-offset:3px}
+.new{margin-bottom:24px}
+.folders{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.folders button{padding-inline:14px;overflow-wrap:anywhere}
+.folders [aria-pressed=true]{background:var(--mint);border-color:var(--ink);font-weight:700}
+.folders [aria-pressed=true] .sub{color:inherit}
+.manage{flex-basis:100%;display:flex;flex-wrap:wrap;font-size:14px}
+.tools{display:flex;gap:10px;margin-bottom:16px}
+.tools input{flex:1}.tools select,.tools button{flex:none;font-weight:400;border-color:var(--line)}
+.tickets a{-webkit-touch-callout:none}
+.ref select{flex:0 1 auto;max-width:45%;font-weight:400}
+.ref input{flex:1}
+@media(max-width:480px){.tools{flex-wrap:wrap}.tools input{flex-basis:100%}.tools select{flex:1}}
