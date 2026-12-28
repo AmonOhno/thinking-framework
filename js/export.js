@@ -10,20 +10,23 @@
     risk: { fill: '#ffffff', stroke: BAD }, plain: { fill: '#ffffff', stroke: SUB },
   };
   const lookOf = n => ({ ...looks[n.kind], ...(n.empty ? { fill: '#ffffff', stroke: '#aab2ae' } : {}) });
+  const linked2html = v => TF.linkify(v).map(p => (p.url ? `<a href="${esc(p.url)}">${esc(p.text)}</a>` : esc(p.text))).join('');
   const filledCards = t => t.cards.filter(c => TF.filled(c.text));
 
   // ---- 図をDOMから測る ----
   // 画面の幅やテーマに左右されないよう、画面外に明るい配色・固定幅で描いて測る
-  // short: 全文を別に載せる形式では、図の中の長文を6行までにする
-  function measure(ticket, short = false) {
+  function measure(ticket) {
     const host = document.createElement('div');
-    host.className = `exporting${short ? ' short' : ''}`;
+    // 長文があるときはカードを横に広げ、縦に伸びすぎないようにする
+    const long = ticket.cards.some(c => c.text.length > 90);
+    host.className = `exporting${long ? ' long' : ''}`;
     host.setAttribute('aria-hidden', 'true');
     const d = TF.diagram(ticket);
     host.innerHTML = `<div class="canvas">${d.html}</div>`;
     document.body.append(host);
     try {
       const canvas = host.firstChild;
+      TF.arrange(canvas, ticket, long ? { min: 300, max: 340, gy: 38 } : { min: 180, max: 230, gy: 34 });
       if (canvas.scrollWidth > canvas.clientWidth) canvas.style.width = `${canvas.scrollWidth}px`;
       const o = canvas.getBoundingClientRect();
       const box = el => { const r = el.getBoundingClientRect(); return { x: r1(r.left - o.left), y: r1(r.top - o.top), w: r1(r.width), h: r1(r.height) }; };
@@ -52,13 +55,11 @@
       for (let n; (n = walk.nextNode());) {
         if (n.parentElement.closest('.plus, svg') || !n.data.trim()) continue;
         const css = getComputedStyle(n.parentElement), style = { size: parseFloat(css.fontSize), bold: Number(css.fontWeight) >= 600, color: n.parentElement.matches('small, .gap, .rest p') ? SUB : INK };
-        const floor = n.parentElement.matches('.node span') ? n.parentElement.getBoundingClientRect().bottom : Infinity;
         let line = null, i = 0;
         for (const ch of n.data) {
           range.setStart(n, i); range.setEnd(n, i += ch.length);
           const r = range.getBoundingClientRect();
           if (ch === '\n' || !r.height) continue;
-          if (r.top + r.height / 2 > floor) { line.text = `${line.text.slice(0, -1)}…`; break; }
           const y = r1(r.top - o.top + r.height / 2);
           if (!line || Math.abs(line.y - y) > r.height / 2) texts.push(line = { x: r1(r.left - o.left), y, text: '', ...style });
           line.text += ch;
@@ -67,7 +68,7 @@
 
       const at = key => { const el = canvas.querySelector(`[data-key="${key}"]`), b = el && box(el); return b && { l: b.x, t: b.y, r: b.x + b.w, b: b.y + b.h, x: b.x + b.w / 2, y: b.y + b.h / 2 }; };
       const edges = d.edges.map(([from, to, mode, look = '']) => { const a = at(from), b = at(to); return a && b && { from, to, mode, look, up: b.y < a.y, d: TF.edgePath(a, b, mode, look) }; }).filter(Boolean);
-      return { view: TF.viewOf(ticket), w: Math.ceil(o.width), h: Math.ceil(o.height), nodes, groups, leaves, notes, pyramid, texts, edges };
+      return { view: ticket.view, w: Math.ceil(o.width), h: Math.ceil(o.height), nodes, groups, leaves, notes, pyramid, texts, edges };
     } finally { host.remove(); }
   }
 
@@ -97,19 +98,19 @@
     const real = resolver(s), cells = [];
     const geo = b => `<mxGeometry x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" as="geometry"/>`;
     const vertex = (id, value, style, b) => cells.push(`<mxCell id="${id}" value="${esc(value)}" style="${esc(style)}" vertex="1" parent="1">${geo(b)}</mxCell>`);
-    const html = v => esc(v.trim()).replace(/\n/g, '<br>');
+    const html = v => linked2html(v.trim()).replace(/\n/g, '<br>');
     if (s.pyramid) vertex('pyramid', '', `triangle;direction=north;fillColor=${PALE};strokeColor=none;`, s.pyramid);
     const linked = new Set(s.edges.flatMap(e => [real(e.from), real(e.to)]));
     for (const g of s.groups) {
-      if (g.shown) vertex(g.key, '', `rounded=1;arcSize=6;fillColor=${PALE};strokeColor=none;`, g);
-      else if (linked.has(g.key)) vertex(g.key, '', 'rounded=1;fillColor=none;strokeColor=none;', g);
+      if (g.shown) vertex(g.key, '', `rounded=1;absoluteArcSize=1;arcSize=20;fillColor=${PALE};strokeColor=none;`, g);
+      else if (linked.has(g.key)) vertex(g.key, '', 'rounded=1;absoluteArcSize=1;arcSize=20;fillColor=none;strokeColor=none;', g);
       if (g.icon) vertex(`${g.key}-icon`, '', `shape=image;aspect=fixed;image=data:image/svg+xml,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="38" viewBox="0 0 64 38" ${iconCss}>${iconBody(g.icon)}</svg>`)};`, g.icon);
       if (g.title) vertex(`${g.key}-title`, g.title, `text;html=0;align=${g.icon ? 'center' : 'left'};verticalAlign=middle;fontSize=${g.icon ? 20 : 13};fontStyle=${g.icon ? 1 : 0};fontColor=${INK};`, { x: g.x, y: g.icon ? g.icon.y + g.icon.h : g.y, w: g.w, h: 26 });
     }
     for (const n of s.nodes) {
       const k = lookOf(n);
       vertex(n.key, `<font color="${n.empty || k.fill !== MINT ? SUB : INK}" style="font-size:12px">${html(n.label)}</font><br>${html(n.text)}`,
-        `rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=6;fontSize=14;fontColor=${INK};fillColor=${k.fill};strokeColor=${k.stroke};${n.empty ? 'dashed=1;' : ''}`, n);
+        `rounded=1;absoluteArcSize=1;arcSize=18;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=6;fontSize=14;fontColor=${INK};fillColor=${k.fill};strokeColor=${k.stroke};${n.empty ? 'dashed=1;' : ''}`, n);
     }
     for (const l of s.leaves) vertex(l.key, l.items.map(i => (i.on ? `<b style="background-color:${MINT}">${html(i.text)}</b>` : html(i.text))).join('<br>'), `text;html=1;align=left;verticalAlign=middle;spacingLeft=6;fontSize=13;fontColor=${INK};shape=partialRectangle;top=0;bottom=0;right=0;left=1;strokeColor=${SUB};fillColor=none;`, l);
     s.notes.forEach((n, i) => vertex(`note-${i}`, n.text, `text;html=0;align=center;verticalAlign=middle;fontSize=12;fontColor=${SUB};`, n));
@@ -166,13 +167,13 @@
 
   // ---- HTML ----
   function toHtml(t, s) {
-    const url = TF.link(t.ref), title = esc(TF.titleOf(t));
+    const url = TF.refUrl(t.ref), title = esc(TF.titleOf(t));
     return `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>body{margin:0 auto;max-width:960px;padding:32px 20px 64px;background:#fff;color:${INK};font:16px/1.8 ${FONT}}h1{font-size:28px;line-height:1.4;margin:0}h2{font-size:17px;margin:28px 0 4px}p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ref{color:${SUB}}figure{margin:28px 0;overflow-x:auto}svg{display:block;margin:auto;max-width:100%;height:auto}section{break-inside:avoid}</style></head>
+<style>body{margin:0 auto;max-width:960px;padding:32px 20px 64px;background:#fff;color:${INK};font:16px/1.8 ${FONT}}h1{font-size:28px;line-height:1.4;margin:0}h2{font-size:17px;margin:28px 0 4px}p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ref{color:${SUB}}figure{margin:28px 0;overflow-x:auto}svg{display:block;margin:auto;${s.w > 1400 ? '' : 'max-width:100%;height:auto'}}section{break-inside:avoid}</style></head>
 <body><h1>${title}</h1>${t.ref.trim() ? `<p class="ref">${url ? `<a href="${esc(url)}">${esc(url)}</a>` : esc(t.ref.trim())}</p>` : ''}
 <figure>${toSvg(s, ` role="img" aria-label="全体図"`)}</figure>
-${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${esc(c.text.trim())}</p></section>`).join('\n')}
+${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${linked2html(c.text.trim())}</p></section>`).join('\n')}
 </body></html>
 `;
   }
@@ -181,17 +182,21 @@ ${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${esc(
   // A4縦。見た目は画像で入れ、同じ位置に透明な文字を重ねて検索とコピーをできるようにする
   async function toPdf(t, s) {
     const W = 595, H = 842, M = 48, K = 200 / 72, pages = [];
-    let g, y, texts;
-    const newPage = () => {
-      const c = Object.assign(document.createElement('canvas'), { width: Math.round(W * K), height: Math.round(H * K) });
-      g = c.getContext('2d'); g.scale(K, K);
-      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
-      y = M; texts = []; pages.push({ canvas: c, texts });
+    let g, y, texts, links;
+    const newPage = (pw = W, ph = H) => {
+      // 大きなページは、端末が扱える画素数に収まるよう解像度を下げる
+      const k = Math.min(K, 8000 / Math.max(pw, ph), Math.sqrt(16e6 / (pw * ph)));
+      const c = Object.assign(document.createElement('canvas'), { width: Math.round(pw * k), height: Math.round(ph * k) });
+      g = c.getContext('2d'); g.scale(k, k);
+      g.fillStyle = '#fff'; g.fillRect(0, 0, pw, ph);
+      y = M; texts = []; links = []; pages.push({ canvas: c, texts, links, W: pw, H: ph });
     };
     const write = (text, size, { bold = false, color = INK, gap = 0, lead = 1.65, keep = 0 } = {}) => {
       const font = `${bold ? 700 : 400} ${size}px ${FONT}`;
       g.font = font;
-      const lines = [];
+      const lines = [], urls = [];
+      let n = 0;
+      for (const p of TF.linkify(text)) { if (p.url) urls.push({ from: n, to: n + p.text.length, url: p.url }); n += p.text.length; }
       for (const para of text.split('\n')) {
         let line = '';
         for (const w of para.match(/[A-Za-z0-9'’.,:/%+-]+\s?|[\s\S]/gu) || ['']) {
@@ -204,38 +209,59 @@ ${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${esc(
         lines.push(line);
       }
       if (y + size * lead * Math.min(lines.length, 2) + keep > H - M) newPage();
+      let from = 0;
       for (const line of lines) {
         if (y + size * lead > H - M) newPage();
         g.font = font; g.fillStyle = color; g.textBaseline = 'alphabetic';
         const base = y + size * (lead / 2 + 0.36);
         g.fillText(line, M, base);
         if (line.trim()) texts.push({ x: M, y: base, size, text: line, w: g.measureText(line).width });
+        for (const u of urls) {
+          const a = Math.max(u.from, from) - from, b = Math.min(u.to, from + line.length) - from;
+          if (a >= b) continue;
+          const x = M + g.measureText(line.slice(0, a)).width, w = g.measureText(line.slice(a, b)).width;
+          links.push({ x, y: base + 3, w, h: size + 4, url: u.url });
+          g.fillStyle = SUB; g.fillRect(x, base + 1.5, w, 0.6);
+        }
+        from += line.length + (text[from + line.length] === '\n' ? 1 : 0);
         y += size * lead;
       }
       y += gap;
     };
-    newPage();
-    write(TF.titleOf(t), 20, { bold: true, lead: 1.4, gap: 2 });
-    if (t.ref.trim()) write(t.ref.trim(), 10, { color: SUB });
-    y += 10;
+    const start = (pw, ph) => {
+      newPage(pw, ph);
+      write(TF.titleOf(t), 20, { bold: true, lead: 1.4, gap: 2 });
+      if (t.ref.trim()) write(t.ref.trim(), 10, { color: SUB });
+      y += 10;
+    };
+    start();
 
     const img = new Image();
     img.src = URL.createObjectURL(new Blob([toSvg(s)], { type: 'image/svg+xml' }));
     try { await img.decode(); } finally { URL.revokeObjectURL(img.src); }
     const iw = s.w + 24, ih = s.h + 24;
-    let z = Math.min((W - M * 2) / iw, 0.9, (H - M - y) / ih);
-    if (z < 0.4 && (H - M * 2) / ih > z) { newPage(); z = Math.min((W - M * 2) / iw, 0.9, (H - M * 2) / ih); }
-    const ix = (W - iw * z) / 2;
+    // A4に読める大きさで入らない図は、1ページ目を図に合わせて広げる
+    let z = Math.min((W - M * 2) / iw, 0.9, (H - M - y) / ih), pw = W;
+    const big = z < 0.55;
+    if (big) {
+      z = Math.min(0.75, (14000 - M * 2) / Math.max(iw, ih));
+      pw = Math.max(W, iw * z + M * 2);
+      const ph = Math.max(H, y + ih * z + M);
+      pages.length = 0;
+      start(pw, ph);
+    }
+    const ix = (pw - iw * z) / 2;
     g.drawImage(img, ix, y, iw * z, ih * z);
     for (const x of s.texts) { g.font = `${x.bold ? 700 : 400} ${x.size * z}px ${FONT}`; texts.push({ x: ix + (x.x + 12) * z, y: y + (x.y + 12 + x.size * 0.35) * z, size: x.size * z, text: x.text, w: g.measureText(x.text).width }); }
     y += ih * z + 18;
+    if (big && filledCards(t).length) newPage();
     for (const c of filledCards(t)) {
       write(TF.headingOf(t, c), 12, { bold: true, keep: 18 });
       write(c.text.trim(), 11, { gap: 12 });
     }
 
     const jpegs = await Promise.all(pages.map(p => new Promise((ok, ng) => p.canvas.toBlob(async b => (b ? ok(new Uint8Array(await b.arrayBuffer())) : ng(new Error('画像を作れませんでした'))), 'image/jpeg', 0.93))));
-    return buildPdf(pages.map((p, i) => ({ jpeg: jpegs[i], w: p.canvas.width, h: p.canvas.height, texts: p.texts })), W, H, TF.titleOf(t));
+    return buildPdf(pages.map((p, i) => ({ jpeg: jpegs[i], w: p.canvas.width, h: p.canvas.height, texts: p.texts, links: p.links, W: p.W, H: p.H })), TF.titleOf(t));
   }
 
   // 透明文字用の、字形が空のフォント（fontTools で生成した自作。zlib圧縮）と、全文字をその1字形に割り当てる表
@@ -244,7 +270,7 @@ ${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${esc(
   const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   const TO_UNICODE = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo <</Registry (Adobe) /Ordering (UCS) /Supplement 0>> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n1 beginbfrange\n<0000> <FFFF> <0000>\nendbfrange\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend';
   const utf16 = v => [...Array(v.length).keys()].map(i => v.charCodeAt(i).toString(16).padStart(4, '0')).join('');
-  function buildPdf(pages, W, H, title) {
+  function buildPdf(pages, title) {
     const enc = new TextEncoder(), parts = [], offsets = [];
     let size = 0;
     const put = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); size += b.length; };
@@ -254,7 +280,7 @@ ${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${esc(
       if (stream) { const b = typeof stream === 'string' ? enc.encode(stream) : stream; put(`<<${dict}/Length ${b.length}>>\nstream\n`); put(b); put('\nendstream'); } else put(`<<${dict}>>`);
       put('\nendobj\n');
     };
-    put('%PDF-1.5\n'); put(new Uint8Array([37, 226, 227, 207, 211, 10]));
+    put('%PDF-1.6\n'); put(new Uint8Array([37, 226, 227, 207, 211, 10]));
     const first = 10, count = first + pages.length * 3;
     obj(1, '/Type/Catalog/Pages 2 0 R/Lang(ja)/ViewerPreferences<</DisplayDocTitle true>>');
     obj(2, `/Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => `${first + i * 3} 0 R`).join(' ')}]`);
@@ -265,9 +291,10 @@ ${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${esc(
     obj(7, '/Length1 632/Filter/FlateDecode', bytes(GLYPHLESS));
     obj(8, '/Filter/FlateDecode', bytes(ALL_TO_ONE));
     obj(9, '', TO_UNICODE);
+    const uri = u => { try { return `(${new URL(u).href.replace(/[()\\]/g, '\\$&')})`; } catch { return ''; } };
     pages.forEach((p, i) => {
-      const n = first + i * 3;
-      obj(n, `/Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Resources<</XObject<</I ${n + 1} 0 R>>/Font<</F 3 0 R>>>>/Contents ${n + 2} 0 R`);
+      const { W, H } = p, n = first + i * 3;
+      obj(n, `/Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Resources<</XObject<</I ${n + 1} 0 R>>/Font<</F 3 0 R>>>>/Contents ${n + 2} 0 R${p.links.length ? `/Annots[${p.links.filter(l => uri(l.url)).map(l => `<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[${r1(l.x)} ${r1(H - l.y)} ${r1(l.x + l.w)} ${r1(H - l.y + l.h)}]/A<</S/URI/URI${uri(l.url)}>>>>`).join('')}]` : ''}`);
       obj(n + 1, `/Type/XObject/Subtype/Image/Width ${p.w}/Height ${p.h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode`, p.jpeg);
       // 透明文字の幅を、見えている文字の幅に合わせる
       const text = p.texts.map(x => `/F ${r1(x.size)} Tf ${r1(100 * x.w / (x.size * x.text.length))} Tz 1 0 0 1 ${r1(x.x)} ${r1(H - x.y)} Tm <${utf16(x.text)}> Tj`).join('\n');

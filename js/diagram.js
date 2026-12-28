@@ -28,26 +28,18 @@
   };
 
   const views = {
-    // 問題 → 論点 → 仮説 → 検証 を親子でたどる木。末端は結論に集まる
-    hypothesis({ ticket, all, of, layer, node }) {
-      const goal = of('goal'), end = of('conclusion'), next = of('next');
-      const edges = [], ends = [];
-      const leaves = c => TF.childrenOf(ticket, c).reduce((n, k) => n + leaves(k), 0) || 1;
-      const tree = c => {
-        const kids = TF.childrenOf(ticket, c), child = TF.childType(c);
-        edges.push(...kids.map(k => [c.id, k.id, 'v']));
-        if (!kids.length) ends.push([c.id, 'g-end', 'v', c.type === 'test' ? '' : 'dash']);
-        return `<div class="sub" style="--w:${leaves(c)}"><div class="cell${child ? ' has-plus' : ''}">${node(c)}${child ? `<button class="plus" data-child="${c.id}" aria-label="${esc(TF.labelOf(ticket, c))}に${esc(TF.types[child].name)}を追加">＋${esc(TF.types[child].name.replace('仮説の', ''))}</button>` : ''}</div>${kids.length ? `<div class="kids">${kids.map(tree).join('')}</div>` : c.type === 'hypothesis' ? '<span class="gap">検証カードなし</span>' : ''}</div>`;
+    // 自由な形。位置は arrange が決める
+    free({ ticket, all, node }) {
+      const { rest } = TF.layout(all), linked = all.filter(c => !rest.includes(c.id));
+      const next = { problem: 'issue', issue: 'hypothesis', hypothesis: 'test' };
+      const untested = c => c.type === 'hypothesis' && !TF.childrenOf(ticket, c.id).some(k => k.type === 'test');
+      const cell = c => {
+        const kind = next[c.type], word = kind ? TF.types[kind].name.replace('仮説の', '') : '';
+        return `<div class="cell has-plus" data-cell="${c.id}">${node(c, { note: untested(c) ? '検証なし' : '' })}<button class="plus" data-child="${c.id}" data-kind="${kind || ''}" aria-label="${esc(TF.labelOf(ticket, c))}の下に${word || 'カード'}を追加" title="下に${word || 'カード'}を追加">＋${word}</button></div>`;
       };
-      const roots = all.filter(c => (TF.childType(c) || c.type === 'test') && !TF.parentOf(ticket, c));
-      const html = roots.map(c => {
-        const lost = TF.candidates(ticket, c).length > 0; // 親が消えた、または選ばれていない
-        if (!lost) edges.push(...goal.map(g => [g.id, c.id, 'v']));
-        return lost ? `<div class="sub" style="--w:${leaves(c)}"><span class="gap">つながる先が未指定</span>${tree(c)}</div>` : tree(c);
-      }).join('');
       return {
-        html: layer(goal) + (html ? `<div class="kids">${html}</div>` : '') + (end.length ? `<div class="group${end.length > 1 ? ' many' : ''}" data-key="g-end">${layer(end)}</div>` : '') + layer(next),
-        edges: [...edges, ...(end.length ? [...(ends.length ? ends : goal.map(g => [g.id, 'g-end', 'v'])), ...next.map(n => ['g-end', n.id, 'v'])] : [])],
+        html: (linked.length ? `<div class="free">${linked.map(cell).join('')}</div>` : '') + (rest.length ? `<div class="rest">${linked.length ? `<p>${ticket.view === 'hypothesis' ? 'その他のカード' : 'つながっていないカード'}</p>` : ''}${rest.map(id => cell(all.find(c => c.id === id))).join('')}</div>` : ''),
+        edges: linked.flatMap(c => c.parents.map(p => [p, c.id, 'v', c.type === 'conclusion' && untested(all.find(x => x.id === p)) ? 'dash' : ''])),
       };
     },
     'sora-ame-kasa'({ of, node }) {
@@ -106,31 +98,22 @@
         edges: [['g-did', 'g-learned', 'arc'], ['g-learned', 'g-next', 'h'], ['g-next', 'g-did', 'arc', 'dash']],
       };
     },
-    flow({ all, layer }) {
-      return { html: all.map(c => layer([c])).join(''), edges: chain(all.map(c => [c])) };
-    },
   };
 
-  // 図の指定がないチケットは、カードの顔ぶれが最も近い型の図にする
-  function viewOf(ticket) {
-    if (ticket.view) return ticket.view;
-    const have = new Set(ticket.cards.map(c => c.type));
-    const rank = TF.templates.map(t => { const types = [...new Set(t.cards)], hit = types.filter(x => have.has(x)).length; return { id: t.id, hit, rate: hit / types.length }; })
-      .filter(r => r.rate >= 0.6).sort((a, b) => b.hit - a.hit || b.rate - a.rate);
-    return rank[0]?.id || 'flow';
-  }
+  views.hypothesis = views.free;
 
   function diagram(ticket) {
+    ticket = TF.shown(ticket);
     const used = new Set();
     const of = type => ticket.cards.filter(c => c.type === type);
-    const node = (c, { text = c.text, on = false } = {}) => {
+    const node = (c, { text = c.text, on = false, note = '' } = {}) => {
       used.add(c.id);
       const cls = ['node', ANSWERS.includes(c.type) && 'answer', c.type === 'risk' && 'risk', !TF.filled(c.text) && 'empty', on && 'on'].filter(Boolean).join(' ');
-      return `<button class="${cls}" data-key="${c.id}" data-node="${c.id}"><small>${esc(TF.labelOf(ticket, c))}</small><span>${TF.filled(text) ? esc(text.trim()) : '未記入'}</span></button>`;
+      return `<button class="${cls}" data-key="${c.id}" data-node="${c.id}"><small>${esc(TF.labelOf(ticket, c))}${note && `・${note}`}</small><span>${TF.filled(text) ? esc(text.trim()) : '未記入'}</span></button>`;
     };
     const cols = (n, html) => `<div class="cols" style="--n:${n}">${html}</div>`;
     const layer = cards => (cards.length ? cols(cards.length, cards.map(c => node(c)).join('')) : '');
-    const { html, edges } = views[viewOf(ticket)]({ ticket, all: ticket.cards, of, layer, cols, node: (c, o) => node(c, typeof o === 'object' ? o : undefined) });
+    const { html, edges } = views[ticket.view]({ ticket, all: ticket.cards, of, layer, cols, node: (c, o) => node(c, typeof o === 'object' ? o : undefined) });
     const rest = ticket.cards.filter(c => !used.has(c.id));
     return { html: html + (rest.length ? `<div class="rest"><p>そのほか</p>${rest.map(c => node(c)).join('')}</div>` : ''), edges };
   }
@@ -139,6 +122,8 @@
   function edgePath(a, b, mode, look) {
     if (mode === 'v') {
       const down = b.y > a.y, y1 = down ? a.b : a.t, y2 = down ? b.t - 2 : b.b + 2, m = (y1 + y2) / 2;
+      // 段をまたぐ線は、他のカードを横切らないよう真下に下ろしてから曲げる
+      if (down && y2 - y1 > 60) return `M${a.x} ${y1}V${y2 - 34}C${a.x} ${y2 - 14} ${b.x} ${y2 - 20} ${b.x} ${y2}`;
       return `M${a.x} ${y1}C${a.x} ${m} ${b.x} ${m} ${b.x} ${y2}`;
     }
     if (mode === 'h') {
@@ -149,5 +134,22 @@
     return b.y > a.y ? `M${a.r} ${a.y}Q${b.x} ${a.y} ${b.x} ${b.t - 2}` : `M${a.x} ${a.t}Q${a.x} ${b.y} ${b.l - 2} ${b.y}`;
   }
 
-  Object.assign(TF, { diagram, edgePath, viewOf, views: Object.keys(views) });
+  // 自由な形の図で、カードの幅と位置を決める
+  function arrange(canvas, ticket, { min = 128, max = 220, gy = 30 } = {}) {
+    const box = canvas.querySelector('.free');
+    if (!box) return;
+    ticket = TF.shown(ticket);
+    const cells = new Map([...box.children].map(el => [el.dataset.cell, el])), cards = ticket.cards.filter(c => cells.has(c.id));
+    box.style.cssText = '';
+    const room = box.clientWidth, gx = 16, units = Math.max(1, TF.layout(cards).width);
+    const w = Math.floor(Math.max(min, Math.min(max, (room - gx * (units - 1)) / units)));
+    for (const el of cells.values()) el.style.width = `${w}px`;
+    const h = new Map([...cells].map(([id, el]) => [id, el.offsetHeight]));
+    const { at, width, height } = TF.layout(cards, { w, h: id => h.get(id), gx, gy }), shift = Math.max(0, (room - width) / 2);
+    for (const [id, el] of cells) { const p = at.get(id); el.style.left = `${p.x + shift}px`; el.style.top = `${p.y}px`; }
+    box.style.height = `${height}px`;
+    if (width > room) box.style.width = `${width}px`;
+  }
+
+  Object.assign(TF, { diagram, edgePath, arrange, views: Object.keys(views) });
 })();
