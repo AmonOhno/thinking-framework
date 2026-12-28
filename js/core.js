@@ -3,6 +3,7 @@
   const TF = globalThis.TF;
   const PREFIX = 'thinking-framework:ticket:';
   const FOLDERS = 'thinking-framework:folders';
+  const DELETED = 'thinking-framework:deleted', VERSION = 4;
   const OLD = 'thinking-framework:entry:';
   const ARCHIVE = 'thinking-framework:v1:'; // 変換済みの旧データの控え
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -86,13 +87,24 @@
   ].filter(Boolean).join('\n\n') + '\n';
 
   // 1チケットを1キーに保存するので、複数タブで別々のチケットを編集しても上書きし合わない。
-  function createStore(storage) {
+  function createStore(storage, changed = () => {}) {
     const read = key => { try { return JSON.parse(storage.getItem(key)); } catch { return null; } };
     const keys = p => Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter(k => k.startsWith(p));
     const all = () => keys(PREFIX).map(k => normalize(read(k))).filter(Boolean);
     const get = id => normalize(read(PREFIX + id));
-    const put = t => storage.setItem(PREFIX + t.id, JSON.stringify(t));
-    const remove = id => storage.removeItem(PREFIX + id);
+    // 削除の記録。ファイルと合わせるときに、消したものが戻るのを防ぐ
+    const deleted = () => { const v = read(DELETED); return isObj(v) ? Object.fromEntries(Object.entries(v).filter(([id, at]) => validId(id) && date(at))) : {}; };
+    const putDeleted = d => storage.setItem(DELETED, JSON.stringify(d));
+    const revive = ids => { const d = deleted(), hit = ids.filter(id => d[id]); if (hit.length) { for (const id of hit) delete d[id]; putDeleted(d); } };
+    const put = t => {
+      const at = deleted()[t.id];
+      if (at && at >= t.updatedAt) t.updatedAt = new Date().toISOString(); // 削除より後に戻したことを示す
+      storage.setItem(PREFIX + t.id, JSON.stringify(t));
+      if (at) revive([t.id]);
+      changed();
+    };
+    const bury = ids => { try { putDeleted({ ...deleted(), ...Object.fromEntries(ids.map(id => [id, new Date().toISOString()])) }); } catch { /* 記録できなくても、削除そのものは済んでいる */ } };
+    const remove = id => { storage.removeItem(PREFIX + id); bury([id]); changed(); };
 
     // 旧データは変換して保存できたものだけ控えに移す。変換できないものは触らない
     const migrate = () => {
@@ -108,24 +120,41 @@
     };
 
     const folders = () => { const v = read(FOLDERS); return (Array.isArray(v) ? v : []).filter(f => isObj(f) && validId(f.id) && filled(f.name)).map(f => ({ id: f.id, name: f.name.trim() })); };
-    const putFolders = list => storage.setItem(FOLDERS, JSON.stringify(list));
+    const putFolders = list => {
+      const gone = folders().filter(f => !list.some(x => x?.id === f.id)).map(f => f.id);
+      storage.setItem(FOLDERS, JSON.stringify(list));
+      if (gone.length) bury(gone);
+      revive(list.map(f => f?.id).filter(Boolean));
+      changed();
+    };
 
-    const exportJson = () => JSON.stringify({ app: 'thinking-framework', version: 3, folders: folders(), tickets: all() }, null, 2);
-    // 同じチケットがあるときは更新日時の新しい方を残す
-    const importJson = json => {
+    const exportJson = () => JSON.stringify({ app: 'thinking-framework', version: VERSION, folders: folders(), tickets: all().sort((a, b) => (a.id < b.id ? -1 : 1)), deleted: deleted() }, null, 2);
+    // 同じチケットがあるときは更新日時の新しい方を残す。
+    // sync: 自動保存のファイルと合わせる。削除も反映する（控えの読み込みでは、消したチケットも戻す）
+    const importJson = (json, { sync = false } = {}) => {
       const raw = JSON.parse(json);
       const list = isObj(raw) && raw.app === 'thinking-framework' && (Array.isArray(raw.tickets) ? raw.tickets : Array.isArray(raw.entries) && raw.entries.map(TF.fromLegacy));
-      if (!list) throw new Error('このアプリのバックアップではありません');
-      const mine = folders(), extra = (Array.isArray(raw.folders) ? raw.folders : []).filter(f => isObj(f) && validId(f.id) && filled(f.name) && !mine.some(x => x.id === f.id));
+      const refuse = m => { throw Object.assign(new Error(m), { app: true }); };
+      if (!list) refuse('このアプリのデータではありません');
+      if (raw.version > VERSION) refuse('新しい版のアプリで保存されたデータです。アプリを最新版にしてから読み込んでください');
+      const dead = sync ? deleted() : {}, theirs = sync && isObj(raw.deleted) ? raw.deleted : {};
+      const mine = folders(), extra = (Array.isArray(raw.folders) ? raw.folders : []).filter(f => isObj(f) && validId(f.id) && filled(f.name) && !dead[f.id] && !mine.some(x => x.id === f.id));
       if (extra.length) putFolders([...mine, ...extra.map(f => ({ id: f.id, name: f.name.trim() }))]);
-      const n = { added: 0, updated: 0, kept: 0, invalid: 0 };
+      const n = { added: 0, updated: 0, kept: 0, invalid: 0, removed: 0 };
+      for (const t of sync ? all() : []) if (date(theirs[t.id]) && theirs[t.id] > t.updatedAt) { storage.removeItem(PREFIX + t.id); dead[t.id] = theirs[t.id]; n.removed++; }
       for (const r of list) {
         const t = normalize(r);
         if (!t) { n.invalid++; continue; }
+        if (dead[t.id] > t.updatedAt) continue;
         const old = get(t.id);
         if (old && Date.parse(old.updatedAt) >= Date.parse(t.updatedAt)) { n.kept++; continue; }
         put(t);
         n[old ? 'updated' : 'added']++;
+      }
+      if (sync) {
+        const living = new Set([...all(), ...folders()].map(x => x.id)), d = { ...deleted(), ...dead };
+        for (const [id, at] of Object.entries(theirs)) if (validId(id) && date(at) && !living.has(id) && !(d[id] > at)) d[id] = at;
+        if (JSON.stringify(d) !== JSON.stringify(deleted())) putDeleted(d);
       }
       return n;
     };

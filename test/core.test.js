@@ -6,6 +6,7 @@ require('../js/graph.js');
 require('../js/core.js');
 require('../js/diagram.js');
 require('../js/export.js');
+require('../js/sync.js');
 const TF = globalThis.TF;
 
 const memory = () => {
@@ -256,4 +257,92 @@ test('draw.io: 二重に無害化し、埋め込みSVGも同じ中身を持つ',
 test('ファイル名: 使えない文字を除く', () => {
   assert.equal(TF.fileName(TF.newTicket('A/B: "検証"?')), 'A B 検証');
   assert.equal(TF.fileName(TF.newTicket('..')), '無題のチケット');
+});
+
+// フォルダの代わり。createWritable は閉じたときに初めて中身が入れ替わる
+const fakeDir = () => {
+  const files = new Map(), d = { name: '仕事', permission: 'granted', files, fail: null, queryPermission: async () => d.permission, requestPermission: async () => (d.permission = 'granted'),
+    async getFileHandle(name, { create } = {}) {
+      if (d.fail) throw Object.assign(new Error('x'), { name: d.fail });
+      if (!files.has(name)) { if (!create) throw Object.assign(new Error('x'), { name: 'NotFoundError' }); files.set(name, { text: '', at: Date.now() }); }
+      return { getFile: async () => ({ text: async () => files.get(name).text, lastModified: files.get(name).at }), createWritable: async () => { let v = ''; return { write: async x => { v += x; }, close: async () => { files.set(name, { text: v, at: Date.now() }); }, abort: async () => {} }; } };
+    } };
+  return d;
+};
+const linked = (dir, saved = null) => { const store = TF.createStore(memory()); return { store, sync: TF.createSync({ store, pick: async () => dir, memory: { get: async () => saved, set: async h => { saved = h; }, clear: async () => { saved = null; } } }) }; };
+const tick = () => new Promise(r => setTimeout(r, 5));
+
+test('自動保存: ブラウザのデータが消えても、同じフォルダから全件戻る', async () => {
+  const dir = fakeDir(), a = linked(dir);
+  a.store.putFolders([{ id: 'f1', name: '営業' }]);
+  a.store.put({ ...make(), title: '既存', folder: 'f1' });
+  await a.sync.connect();
+  assert.equal(a.sync.state, 'on');
+  const b = linked(dir);
+  assert.equal((await b.sync.connect()).added, 1);
+  assert.equal(b.store.exportJson(), a.store.exportJson());
+});
+
+test('自動保存: 消したチケットは戻らず、別の画面からも消える。削除の取り消しは残る', async () => {
+  const dir = fakeDir(), a = linked(dir), t = TF.newTicket('x'), u = TF.newTicket('y');
+  a.store.put(t); a.store.put(u);
+  await a.sync.connect();
+  const b = linked(dir); await b.sync.connect();
+  await tick();
+  a.store.remove(t.id); a.store.remove(u.id);
+  await a.sync.sync();
+  await tick();
+  a.store.put(u);
+  await a.sync.sync();
+  await b.sync.sync();
+  assert.deepEqual(b.store.all().map(x => x.title), ['y']);
+  assert.deepEqual(a.store.all().map(x => x.title), ['y']);
+});
+
+test('自動保存: 両方で書いた内容は、新しい方を残して合わせる', async () => {
+  const dir = fakeDir(), a = linked(dir), t = TF.newTicket('x');
+  a.store.put(t); await a.sync.connect();
+  const b = linked(dir); await b.sync.connect();
+  b.store.put({ ...t, title: '新しい', updatedAt: '2999-01-01T00:00:00.000Z' });
+  b.store.put(TF.newTicket('追加')); await b.sync.sync();
+  a.store.put({ ...t, title: '古い' }); await a.sync.sync();
+  assert.deepEqual(a.store.all().map(x => x.title).sort(), ['新しい', '追加'].sort());
+});
+
+test('自動保存: 壊れたファイルや新しい版のファイルは、上書きしない', async () => {
+  for (const text of ['{"app":"thinking', '{"app":"別のアプリ"}', '{"app":"thinking-framework","version":99,"tickets":[]}']) {
+    const dir = fakeDir(), a = linked(dir);
+    dir.files.set(a.sync.FILE, { text, at: Date.now() });
+    a.store.put(TF.newTicket('x'));
+    await a.sync.connect();
+    assert.equal(a.sync.state, 'error');
+    assert.equal(dir.files.get(a.sync.FILE).text, text);
+    assert.equal(a.store.all().length, 1);
+  }
+});
+
+test('自動保存: 許可待ちの間は書かず、再開すると追いつく。日が変われば前日までを控える', async () => {
+  const dir = fakeDir(), a = linked(dir, dir), old = '{"app":"thinking-framework","version":3,"tickets":[]}';
+  dir.files.set(a.sync.FILE, { text: old, at: Date.now() - 2 * 864e5 });
+  dir.permission = 'prompt';
+  await a.sync.start();
+  a.store.put(TF.newTicket('x'));
+  assert.equal(a.sync.state, 'paused');
+  assert.equal(dir.files.get(a.sync.FILE).text, old);
+  await a.sync.resume();
+  assert.equal(JSON.parse(dir.files.get(a.sync.FILE).text).tickets.length, 1);
+  assert.equal(dir.files.get(a.sync.SPARE).text, old);
+  dir.fail = 'NotFoundError';
+  await a.sync.sync();
+  dir.fail = 'NotAllowedError';
+  await a.sync.sync();
+  assert.equal(a.sync.state, 'error');
+});
+
+test('控えの読み込み: 消したチケットも戻せる', async () => {
+  const s = TF.createStore(memory()), t = TF.newTicket('x');
+  s.put(t); const json = s.exportJson();
+  s.remove(t.id);
+  s.importJson(json);
+  assert.equal(s.all().length, 1);
 });
