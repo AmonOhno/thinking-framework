@@ -75,6 +75,11 @@
   }
 
   function addCards(t, cards, parentId) {
+    if (parentId) adopt(t);
+    insert(t, cards, parentId);
+    if (parentId && t.view === 'hypothesis' && !keepsForm(t)) t.view = 'free';
+  }
+  function insert(t, cards, parentId) {
     const keep = autos(t);
     if (parentId) for (const c of cards) c.parents = [parentId];
     t.cards.push(...cards);
@@ -94,13 +99,29 @@
     for (const c of t.cards) c.parents = up(c).filter(p => p !== id);
     refresh(t, keep);
   }
+  // 仮説思考の図で見せるつながり。流れに沿うつながりは生かし、沿わないものは流れどおりに補う
+  function shown(t) {
+    if (t.view !== 'hypothesis') return t;
+    const flow = FLOWS.hypothesis, rank = c => flow.findIndex(l => l.type === c?.type);
+    const cards = t.cards.map(c => {
+      const ok = up(c).filter(p => { const r = rank(byId(t, p)); return r >= 0 && r < rank(c); });
+      return { ...c, parents: ok.length ? ok : null };
+    });
+    return clean(link({ ...t, base: 'hypothesis', cards }));
+  }
+  // 見えているつながりを、実際のつながりとして採用する
+  function adopt(t) { if (t.view === 'hypothesis') { const s = shown(t); t.cards.forEach((c, i) => { c.parents = s.cards[i].parents; }); t.base = 'hypothesis'; } }
+  // 流れに沿っている間は仮説思考の図のまま、外れたらフリーにする
+  const keepsForm = t => t.view === 'hypothesis' && shown(t).cards.every((c, i) => c.parents.join() === t.cards[i].parents.join());
+
   const canLink = (t, id, parentId) => id !== parentId && !!byId(t, parentId) && !descendants(t, id).has(parentId);
-  // つなぎ替え。図は自由な形に切り替わる
+  // つなぎ替え。専用の図で表せない形になったら、自由な図に切り替わる
   function setParents(t, id, parents) {
+    adopt(t);
     const ok = [...new Set(parents)].filter(p => canLink(t, id, p)), keep = autos(t).filter(x => x !== id);
     byId(t, id).parents = ok;
     refresh(t, keep);
-    t.view = 'free';
+    if (!keepsForm(t)) t.view = 'free';
   }
 
   // 存在しない相手、重複、循環を取り除く
@@ -147,11 +168,11 @@
 
   // 一覧を図の順に並べ替える。level: 上の階層から左右の順 / branch: 枝を1本ずつたどる順
   function sortCards(t, how) {
-    const { at, order, rest } = layout(t.cards);
+    const { at, order, rest } = layout(shown(t).cards);
     if (how === 'level') order.sort((a, b) => at.get(a).level - at.get(b).level || at.get(a).x - at.get(b).x);
     const rank = [...order, ...rest];
     t.cards.sort((a, b) => rank.indexOf(a.id) - rank.indexOf(b.id));
   }
 
-  Object.assign(TF, { FLOWS, guess, link, clean, childrenOf, descendants, canLink, setParents, addCards, removeCard, snapshot, restore, layout, sortCards });
+  Object.assign(TF, { FLOWS, guess, link, clean, childrenOf, descendants, canLink, shown, setParents, addCards, removeCard, snapshot, restore, layout, sortCards });
 })();

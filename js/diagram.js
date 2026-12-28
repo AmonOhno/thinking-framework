@@ -38,7 +38,7 @@
         return `<div class="cell has-plus" data-cell="${c.id}">${node(c, { note: untested(c) ? '検証なし' : '' })}<button class="plus" data-child="${c.id}" data-kind="${kind || ''}" aria-label="${esc(TF.labelOf(ticket, c))}の下に${word || 'カード'}を追加" title="下に${word || 'カード'}を追加">＋${word}</button></div>`;
       };
       return {
-        html: (linked.length ? `<div class="free">${linked.map(cell).join('')}</div>` : '') + (rest.length ? `<div class="rest">${linked.length ? '<p>つながっていないカード</p>' : ''}${rest.map(id => cell(all.find(c => c.id === id))).join('')}</div>` : ''),
+        html: (linked.length ? `<div class="free">${linked.map(cell).join('')}</div>` : '') + (rest.length ? `<div class="rest">${linked.length ? `<p>${ticket.view === 'hypothesis' ? 'その他のカード' : 'つながっていないカード'}</p>` : ''}${rest.map(id => cell(all.find(c => c.id === id))).join('')}</div>` : ''),
         edges: linked.flatMap(c => c.parents.map(p => [p, c.id, 'v', c.type === 'conclusion' && untested(all.find(x => x.id === p)) ? 'dash' : ''])),
       };
     },
@@ -100,7 +100,10 @@
     },
   };
 
+  views.hypothesis = views.free;
+
   function diagram(ticket) {
+    ticket = TF.shown(ticket);
     const used = new Set();
     const of = type => ticket.cards.filter(c => c.type === type);
     const node = (c, { text = c.text, on = false, note = '' } = {}) => {
@@ -135,6 +138,7 @@
   function arrange(canvas, ticket, { min = 128, max = 220, gy = 30 } = {}) {
     const box = canvas.querySelector('.free');
     if (!box) return;
+    ticket = TF.shown(ticket);
     const cells = new Map([...box.children].map(el => [el.dataset.cell, el])), cards = ticket.cards.filter(c => cells.has(c.id));
     box.style.cssText = '';
     const room = box.clientWidth, gx = 16, units = Math.max(1, TF.layout(cards).width);

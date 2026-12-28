@@ -129,6 +129,25 @@ test('つなぎ替え: 手で決めた結論のつながりは、枝を足して
   assert.deepEqual(end.parents, [goal.id]);
 });
 
+test('仮説思考の図: 流れに沿うつなぎ替えなら図を保ち、外れるとフリーになる', () => {
+  const t = make(), issue2 = TF.newCard('issue');
+  assert.equal(t.view, 'hypothesis');
+  TF.addCards(t, [issue2], t.cards[1].id);
+  const hyp = t.cards.find(c => c.type === 'hypothesis');
+  TF.setParents(t, hyp.id, [issue2.id]);
+  assert.deepEqual([t.view, hyp.parents], ['hypothesis', [issue2.id]]);
+  TF.setParents(t, issue2.id, [t.cards.at(-1).id]);
+  assert.equal(t.view, 'free');
+});
+
+test('仮説思考の図: 他の型から切り替えても、元のつながりは変わらない', () => {
+  const t = make('', 'pyramid'), before = shape(t);
+  t.view = 'hypothesis';
+  TF.addCards(t, TF.missingCards(t, template('hypothesis')));
+  assert.deepEqual(TF.diagram(t).edges.length, 5);
+  assert.deepEqual(shape(t).slice(0, before.length), before);
+});
+
 test('削除: 下のカードは残り、別の親へ勝手に移らない。戻せば元どおり', () => {
   const t = make('', 'five-whys'), start = shape(t), before = TF.snapshot(t), gone = t.cards[2];
   TF.removeCard(t, gone.id);
@@ -168,7 +187,7 @@ test('並べ替え: 階層順と枝順。図の左右は変わらない', () => 
 test('以前のチケット: 図と親の指定を引き継ぐ。並び順の図は一列につなぐ', () => {
   const old = (view, cards) => TF.normalize({ id: 'a', view, cards });
   const h = old('hypothesis', [{ id: 'i1', type: 'issue' }, { id: 'i2', type: 'issue' }, { id: 'h1', type: 'hypothesis', parent: 'i2' }, { id: 'h2', type: 'hypothesis', parent: 'i2' }, { id: 'c', type: 'conclusion' }]);
-  assert.equal(h.view, 'free');
+  assert.equal(h.view, 'hypothesis');
   assert.deepEqual(h.cards.map(c => c.parents), [[], [], ['i2'], ['i2'], ['i1', 'h1', 'h2']]);
   assert.deepEqual(old('flow', [{ id: 'a', type: 'memo' }, { id: 'b', type: 'fact' }]).cards[1].parents, ['a']);
   assert.equal(old('ywt', [{ type: 'did' }]).view, 'ywt');

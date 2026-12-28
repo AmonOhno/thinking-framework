@@ -14,8 +14,8 @@
 
   const newCard = type => ({ id: uid(), type, name: TF.types[type].name, text: '', parents: null });
 
-  // 型ごとの専用の図があるもの。それ以外は自由な形（free）で描く
-  const FORMS = TF.templates.map(t => t.id).filter(id => id !== 'hypothesis');
+  // 型ごとの専用の図。それ以外は自由な形（free）で描く
+  const FORMS = TF.templates.map(t => t.id);
   const viewFor = id => (FORMS.includes(id) ? id : 'free');
 
   // 保存データや読み込んだファイルを信用せず、正しい形にそろえる。扱えなければ null。
@@ -58,7 +58,8 @@
   const labelOf = (t, c) => { const same = t.cards.filter(x => x.type === c.type); return nameOf(c) + (same.length > 1 ? ` ${same.indexOf(c) + 1}` : ''); };
   // 文章にしたとき、どの枝の話か分かるようにする
   const headingOf = (t, c) => {
-    const p = t.view === 'free' && c.parents.length === 1 && t.cards.find(x => x.id === c.parents[0]);
+    const ps = ['free', 'hypothesis'].includes(t.view) ? TF.shown(t).cards.find(x => x.id === c.id).parents : [];
+    const p = ps.length === 1 && t.cards.find(x => x.id === ps[0]);
     return labelOf(t, c) + (p && p.type !== c.type && t.cards.filter(x => x.type === p.type).length > 1 ? `（${labelOf(t, p)}について）` : '');
   };
   // 文章をURLとそれ以外に分ける。末尾の句読点や閉じかっこはURLに含めない

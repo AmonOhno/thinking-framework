@@ -131,12 +131,15 @@
 
   // ---- チケット ----
   const templateList = () => `<ul class="templates">${TF.templates.map(t => `<li><button data-template="${t.id}"><b>${esc(t.name)}</b><span class="sub">${esc(t.when)}</span></button></li>`).join('')}</ul>`;
+  // カードどうしを自由につなげる図か
+  const isTree = () => ['free', 'hypothesis'].includes(ticket.view);
+  const parentsOf = c => TF.shown(ticket).cards.find(x => x.id === c.id).parents;
   const cardHtml = c => {
     const t = TF.types[c.type];
     return `<article class="card" data-card="${c.id}"><header>
       <button class="quiet grip" aria-label="${esc(TF.nameOf(c))}を並べ替え（上下キーでも移動）" title="ドラッグで並べ替え">⠿</button>
       <input id="n-${c.id}" value="${esc(c.name)}" placeholder="${esc(t.name)}" aria-label="カードの名前" autocomplete="off"><span class="num sub"></span>
-      <button class="quiet" data-del="${c.id}" aria-label="${esc(TF.nameOf(c))}を削除" title="削除">×</button></header>${ticket.view === 'free' ? `<button class="quiet link" data-link="${c.id}"></button>` : ''}
+      <button class="quiet" data-del="${c.id}" aria-label="${esc(TF.nameOf(c))}を削除" title="削除">×</button></header>${isTree() ? `<button class="quiet link" data-link="${c.id}"></button>` : ''}
       <div class="text"><textarea id="x-${c.id}" rows="2" aria-label="${esc(TF.nameOf(c))}の内容" placeholder="${esc(t.ask + (t.ex ? `\n例：${t.ex}` : ''))}">${esc(c.text)}</textarea><div class="links">${linksHtml(c.text)}</div></div></article>`;
   };
   // 入力欄の上に同じ文章を重ね、URLだけを押せるようにする。書いている間は隠れる
@@ -147,7 +150,8 @@
     const same = ticket.cards.filter(x => x.type === c.type);
     main.querySelector(`[data-card="${c.id}"] .num`).textContent = same.length > 1 ? same.indexOf(c) + 1 : '';
     const link = main.querySelector(`[data-link="${c.id}"]`);
-    if (link) link.textContent = c.parents.length ? `↑ ${c.parents.map(p => TF.labelOf(ticket, ticket.cards.find(x => x.id === p))).join('、')}` : '↑ つなぐ';
+    const ps = link && parentsOf(c);
+    if (link) link.textContent = ps.length ? `↑ ${ps.map(p => TF.labelOf(ticket, ticket.cards.find(x => x.id === p))).join('、')}` : '↑ つなぐ';
   });
   const fit = t => {
     const v = t.value;
@@ -167,7 +171,7 @@
       <textarea id="title" class="title" rows="1" placeholder="チケット名" aria-label="チケット名">${esc(ticket.title)}</textarea>
       <div class="ref"><input id="ref" value="${esc(ticket.ref)}" placeholder="チケット番号やURL（任意）" aria-label="チケット番号やURL" autocomplete="off"><a id="open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${url ? '' : ' hidden'}>開く</a><select id="folder" aria-label="フォルダ"><option value="">未分類</option>${folders.map(f => `<option value="${f.id}"${f.id === ticket.folder ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="+">新しいフォルダ…</option></select></div>
       ${ticket.cards.length
-        ? `<div class="work"><section class="map" aria-label="全体図"><header><label for="view" class="sub">全体図</label><select id="view"><option value="free">フリー</option>${TF.templates.filter(t => TF.FORMS.includes(t.id)).map(t => `<option value="${t.id}"${t.id === ticket.view ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select><span class="sub hint"><span>ドラッグ</span><span>長押し</span>でつなぎ替え</span></header><div id="scroll"><div id="canvas"></div></div></section>
+        ? `<div class="work"><section class="map" aria-label="全体図"><header><label for="view" class="sub">全体図</label><select id="view"><option value="free">フリー</option>${TF.templates.map(t => `<option value="${t.id}"${t.id === ticket.view ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select><span class="sub hint"><span>ドラッグ</span><span>長押し</span>でつなぎ替え</span></header><div id="scroll"><div id="canvas"></div></div></section>
           <div><div class="sort"><span class="sub">並べ替え</span><button class="quiet" data-sort="level">階層順</button><button class="quiet" data-sort="branch">枝順</button></div><div id="cards">${ticket.cards.map(cardHtml).join('')}</div><div class="row add"><button class="solid" data-act="add">カードを追加</button><button data-act="template">テンプレートを追加</button></div></div></div>`
         : `<section class="start"><h2>どう考える？</h2><p class="sub">選ぶとカードが並びます。後から自由に増減できます。</p>${templateList()}<p style="margin-top:14px"><button class="quiet" data-act="add">カードを1枚ずつ選ぶ</button></p></section>`}
       <div class="row foot"><button data-act="${ticket.doneAt ? 'reopen' : 'done'}">${ticket.doneAt ? '進行中に戻す' : '完了にする'}</button>${ticket.cards.length ? '<button data-act="export-menu">書き出す</button>' : ''}<button data-act="copy">文章としてコピー</button><button class="quiet" data-act="delete">チケットを削除</button></div>`;
@@ -258,16 +262,17 @@
 
   // ---- つなぎ替え ----
   function relink(id, parents) {
-    const before = TF.snapshot(ticket), tid = ticket.id, formed = ticket.view !== 'free';
+    const before = TF.snapshot(ticket), tid = ticket.id, was = ticket.view;
     TF.setParents(ticket, id, parents);
+    const formed = ticket.view !== was;
     active = id;
     save(); viewTicket();
     toast(`${parents.length ? 'つなぎ替えました' : 'つながりを外しました'}${formed ? '（図はフリーに切り替わります）' : ''}`, () => change(tid, t => TF.restore(t, before)));
   }
   function linkDialog(id) {
-    const c = ticket.cards.find(x => x.id === id), below = TF.descendants(ticket, id);
+    const c = ticket.cards.find(x => x.id === id), above = parentsOf(c), below = TF.descendants(TF.shown(ticket), id);
     const text = x => `${TF.labelOf(ticket, x)}${TF.filled(x.text) ? `：${x.text.trim().replace(/\s+/g, ' ').slice(0, 50)}` : ''}`;
-    openDialog(`「${esc(TF.labelOf(ticket, c))}」の上につなぐカード`, `<p class="sub">複数選ぶと、枝がこのカードに合流します。</p><ul class="checks">${ticket.cards.filter(x => x !== c && !below.has(x.id)).map(x => `<li><label><input type="checkbox" value="${x.id}"${c.parents.includes(x.id) ? ' checked' : ''}><span>${esc(text(x))}</span></label></li>`).join('')}</ul><button class="solid" id="link-ok">決定</button>`);
+    openDialog(`「${esc(TF.labelOf(ticket, c))}」の上につなぐカード`, `<p class="sub">複数選ぶと、枝がこのカードに合流します。</p><ul class="checks">${ticket.cards.filter(x => x !== c && !below.has(x.id)).map(x => `<li><label><input type="checkbox" value="${x.id}"${above.includes(x.id) ? ' checked' : ''}><span>${esc(text(x))}</span></label></li>`).join('')}</ul><button class="solid" id="link-ok">決定</button>`);
     $('#link-ok').onclick = () => { const ids = [...dialog.querySelectorAll('input:checked')].map(x => x.value); dialog.close(); relink(id, ids); };
   }
 
@@ -275,52 +280,72 @@
   let dragging = false;
   function startDrag(ev, label, hit, drop) {
     const stop = new AbortController(), opt = { signal: stop.signal }, touch = ev.pointerType === 'touch';
-    let ghost, target, timer;
+    let ghost, target, timer, tick, panning = false, last = { x: ev.clientX, y: ev.clientY };
+    // カードの上では画面のスクロールをブラウザに任せず、ここで動かす。任せると、指が少し揺れただけでドラッグが打ち切られる
+    const pan = touch && ev.target.closest('.node') && $('#scroll');
     const mark = t => {
       if (target?.el !== t?.el || target?.ok !== t?.ok) { target?.el.classList.remove('drop', 'nodrop'); t?.el.classList.add(t.ok ? 'drop' : 'nodrop'); }
       target = t;
     };
     const move = (x, y) => {
-      ghost.style.translate = `${x + 12}px ${y + 12}px`;
+      ghost.style.translate = touch ? `calc(${x}px - 50%) ${y - 64}px` : `${x + 12}px ${y + 12}px`; // 指で隠れないよう上に出す
       mark(hit(document.elementFromPoint(x, y)));
-      const box = $('#scroll');
+    };
+    // 端へ動かしている間は図を送る
+    const autoScroll = () => {
+      const { x, y } = last, box = $('#scroll');
       if (!box) return;
       const b = box.getBoundingClientRect();
-      if (x > b.left && x < b.right && y > b.top - 30 && y < b.bottom + 30) box.scrollBy(x < b.left + 30 ? -12 : x > b.right - 30 ? 12 : 0, y < b.top + 30 ? -12 : y > b.bottom - 30 ? 12 : 0);
+      if (x < b.left || x > b.right || y < b.top - 30 || y > b.bottom + 30) return;
+      const toward = (now, from, lo, hi) => (now < lo + 30 && now < from - 12 ? -8 : now > hi - 30 && now > from + 12 ? 8 : 0);
+      box.scrollBy(toward(x, ev.clientX, b.left, b.right), toward(y, ev.clientY, b.top, b.bottom));
+      move(x, y);
     };
     const begin = () => {
       dragging = true;
       ghost = Object.assign(document.createElement('div'), { className: 'ghost', textContent: label });
       document.body.append(ghost);
       document.documentElement.classList.add('dragging');
-      move(ev.clientX, ev.clientY);
+      if (touch) navigator.vibrate?.(15);
+      move(last.x, last.y);
+      tick = setInterval(autoScroll, 30);
     };
     const end = () => {
-      clearTimeout(timer); stop.abort(); mark(null); ghost?.remove();
+      clearTimeout(timer); clearInterval(tick); stop.abort(); mark(null); ghost?.remove();
       document.documentElement.classList.remove('dragging');
-      if (dragging) setTimeout(() => { dragging = false; }); // 直後の click を無視するため、少し遅らせる
+      if (dragging) setTimeout(() => { dragging = false; }, touch ? 80 : 0); // 直後の click を無視するため、少し遅らせる
     };
-    if (touch) timer = setTimeout(begin, 350);
+    if (touch) timer = setTimeout(begin, 300);
     window.addEventListener('pointermove', e => {
       if (e.pointerId !== ev.pointerId) return;
-      if (!dragging && Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) > 6) { if (touch) return end(); begin(); }
-      if (dragging) move(e.clientX, e.clientY);
+      const before = last;
+      last = { x: e.clientX, y: e.clientY };
+      if (!dragging && !panning && Math.hypot(last.x - ev.clientX, last.y - ev.clientY) > (touch ? 12 : 6)) {
+        if (!touch) begin();
+        else if (pan) { clearTimeout(timer); panning = true; } else return end();
+      }
+      if (dragging) return move(last.x, last.y);
+      if (!panning) return;
+      const dy = before.y - last.y, top = pan.scrollTop;
+      pan.scrollBy(before.x - last.x, dy);
+      window.scrollBy(0, dy - (pan.scrollTop - top));
     }, opt);
-    window.addEventListener('touchmove', e => { if (dragging) e.preventDefault(); }, { ...opt, passive: false });
-    window.addEventListener('pointerup', e => { if (e.pointerId !== ev.pointerId) return; const t = dragging && target; end(); if (t?.ok) drop(t.id); }, opt);
+    window.addEventListener('pointerup', e => { if (e.pointerId !== ev.pointerId) return; const t = dragging && target; if (panning) dragging = true; end(); if (t?.ok) drop(t.id); }, opt);
     window.addEventListener('pointercancel', e => { if (e.pointerId === ev.pointerId) end(); }, opt);
     window.addEventListener('contextmenu', e => { if (touch) e.preventDefault(); }, opt);
     window.addEventListener('keydown', e => { if (e.key === 'Escape') end(); }, opt);
   }
+  // 指が触れた後に登録しても効かないブラウザがあるので、常に登録しておく
+  window.addEventListener('touchmove', e => { if (dragging && e.cancelable) e.preventDefault(); }, { passive: false });
   window.addEventListener('click', ev => { if (dragging) { ev.preventDefault(); ev.stopPropagation(); } }, true);
   main.addEventListener('pointerdown', ev => {
     if (ev.button !== 0) return;
     const node = ev.target.closest('#canvas .node'), row = ev.target.closest('[data-ticket]');
     if (node) {
-      const id = node.dataset.node, c = ticket.cards.find(x => x.id === id);
-      startDrag(ev, TF.labelOf(ticket, c), el => {
+      const id = node.dataset.node, seen = TF.shown(ticket), c = seen.cards.find(x => x.id === id);
+      startDrag(ev, TF.labelOf(seen, c), el => {
         const n = el?.closest('#canvas .node');
-        if (n) return { el: n, id: n.dataset.node, ok: TF.canLink(ticket, id, n.dataset.node) };
+        if (n) return { el: n, id: n.dataset.node, ok: TF.canLink(seen, id, n.dataset.node) };
         const box = el?.closest('#scroll');
         return box && { el: box, id: '', ok: c.parents.length > 0 };
       }, to => relink(id, to ? [to] : []));

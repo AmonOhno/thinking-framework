@@ -164,7 +164,7 @@ select:hover{border-color:var(--line)}
 .map .hint{margin-left:auto;font-size:13px;text-align:right}
 .hint span:nth-child(2){display:none}
 @media(pointer:coarse){.hint span:first-child{display:none}.hint span:nth-child(2){display:inline}}
-#canvas .node{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#canvas .node{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .dragging,.dragging *{cursor:grabbing!important}
 .ghost{position:fixed;left:0;top:0;z-index:9;pointer-events:none;max-width:240px;padding:6px 12px;border-radius:9px;background:var(--solid);color:var(--on-solid);font-size:14px;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .drop{outline:3px solid var(--focus)!important;outline-offset:2px}
