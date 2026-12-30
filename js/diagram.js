@@ -109,8 +109,8 @@
     const node = (c, { text = c.text, on = false, note = '' } = {}) => {
       used.add(c.id);
       const cls = ['node', ANSWERS.includes(c.type) && 'answer', c.type === 'risk' && 'risk', !TF.filled(c.text) && 'empty', on && 'on'].filter(Boolean).join(' ');
-      const to = c.to && TF.targetOf(c.to);
-      return `<button class="${cls}" data-key="${c.id}" data-node="${c.id}"><small>${esc(TF.labelOf(ticket, c))}${note && `・${note}`}</small><span>${TF.filled(text) ? esc(text.trim()) : '未記入'}</span>${to ? `<em class="to">→ ${esc(to.name)}</em>` : ''}</button>`;
+      const to = c.to && TF.targetOf(c.to), from = TF.sourcesOf(c.id);
+      return `<button class="${cls}" data-key="${c.id}" data-node="${c.id}"><small>${esc(TF.labelOf(ticket, c))}${note && `・${note}`}</small><span>${TF.filled(text) ? esc(text.trim()) : '未記入'}</span>${to ? `<em class="to">→ ${esc(to.name)}</em>` : ''}${from.length ? `<em class="to from">← ${from.length > 1 ? `${from.length}枚のカード` : esc(from[0].name)}</em>` : ''}</button>`;
     };
     const cols = (n, html) => `<div class="cols" style="--n:${n}">${html}</div>`;
     const layer = cards => (cards.length ? cols(cards.length, cards.map(c => node(c)).join('')) : '');

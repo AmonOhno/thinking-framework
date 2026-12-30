@@ -36,7 +36,7 @@
       const nodes = all('.node').map(el => {
         const c = cards.get(el.dataset.node);
         const kind = ['on', 'answer', 'risk'].find(k => el.classList.contains(k)) || 'plain';
-        return { key: c.id, ...box(el), kind, empty: !TF.filled(c.text), label: el.querySelector('small').textContent, text: [...el.querySelectorAll('span, .to')].map(x => x.textContent).join('\n') };
+        return { key: c.id, ...box(el), kind, empty: !TF.filled(c.text), label: el.querySelector('small').textContent, text: [...el.querySelectorAll('span, .to:not(.from)')].map(x => x.textContent).join('\n') };
       });
       const groups = all('[data-key^="g-"], .rest').map(el => ({
         key: el.dataset.key || 'g-rest', ...box(el),

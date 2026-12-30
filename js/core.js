@@ -14,8 +14,9 @@
   const filled = v => str(v).trim() !== '';
 
   const newCard = type => ({ id: uid(), type, name: TF.types[type].name, text: '', parents: null, to: null });
-  // card.to は飛び先 { ticket, card }。card が空ならチケット全体。名前は画面側が保存データから引く
+  // card.to は、結んだ相手のカード { ticket, card }。名前と、結ばれている元は、画面側が保存データから引く
   const targetOf = () => null; // to → { name, hash, missing }
+  const sourcesOf = () => []; // カードの id → [{ name, hash }]
   const bodyOf = c => [c.text.trim(), c.to && TF.targetOf(c.to)?.name && `→ ${TF.targetOf(c.to).name}`].filter(Boolean).join('\n');
 
   // 型ごとの専用の図。それ以外は自由な形（free）で描く
@@ -168,5 +169,5 @@
   const collator = new Intl.Collator('ja', { numeric: true });
   const sortTickets = (list, key, asc) => [...list].sort((a, b) => (key === 'name' ? collator.compare(titleOf(a), titleOf(b)) : Date.parse(a[`${key}At`]) - Date.parse(b[`${key}At`])) * (asc ? 1 : -1));
 
-  Object.assign(TF, { PREFIX, FOLDERS, OLD, FORMS, uid, targetOf, bodyOf, viewFor, newCard, newTicket, normalize, missingCards, labelOf, headingOf, linkify, sortTickets, filled, titleOf, nameOf, refUrl, toMarkdown, createStore });
+  Object.assign(TF, { PREFIX, FOLDERS, OLD, FORMS, uid, targetOf, sourcesOf, bodyOf, viewFor, newCard, newTicket, normalize, missingCards, labelOf, headingOf, linkify, sortTickets, filled, titleOf, nameOf, refUrl, toMarkdown, createStore });
 })();
