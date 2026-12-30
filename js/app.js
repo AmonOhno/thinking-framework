@@ -217,78 +217,86 @@
   };
 
   let shown = '';
-  // ---- 別チケットへのつながり ----
+  // ---- 別チケットのカードとのつながり ----
   const headOf = c => c.text.trim().split(/[\n：]/)[0].slice(0, 60);
   const hashOf = to => `#t-${to.ticket}${to.card ? `-${to.card}` : ''}`;
+  const pathOf = (t, c) => [...new Set([TF.titleOf(t), headOf(c) || TF.labelOf(t, c)])].join(' › ');
+  // カードの指定がないもの（以前の版でチケット全体につないだもの）は、先頭のカードにつながっているとみなす
+  const cardAt = (t, id) => (id ? t.cards.find(c => c.id === id) : t.cards[0]);
   TF.targetOf = to => {
-    const t = to.ticket === ticket?.id ? ticket : store.get(to.ticket);
-    if (!t) return { name: '削除されたチケット', missing: true };
-    const c = to.card && t.cards.find(x => x.id === to.card);
-    return { name: TF.titleOf(t) + (c ? ` › ${headOf(c) || TF.labelOf(t, c)}` : ''), hash: hashOf({ ticket: t.id, card: c ? c.id : '' }) };
+    const t = to.ticket === ticket?.id ? ticket : store.get(to.ticket), c = t && cardAt(t, to.card);
+    return c ? { name: pathOf(t, c), hash: hashOf({ ticket: t.id, card: c.id }) } : { name: t ? '削除されたカード' : '削除されたチケット', missing: true };
   };
+  // このチケットのカードに、他のチケットから結ばれているもの。入力のたびに全件を読まないよう、画面を作るときに集める
+  let sources = new Map();
+  TF.sourcesOf = id => sources.get(id) || [];
+  function collectSources() {
+    sources = new Map();
+    for (const t of store.all()) if (t.id !== ticket.id) for (const c of t.cards) {
+      const mine = c.to?.ticket === ticket.id && cardAt(ticket, c.to.card);
+      if (mine) sources.set(mine.id, [...TF.sourcesOf(mine.id), { name: pathOf(t, c), hash: hashOf({ ticket: t.id, card: c.id }) }]);
+    }
+  }
   const jumpHtml = c => {
-    const to = c.to && TF.targetOf(c.to);
-    if (!to) return `<button class="quiet link" data-jump="${c.id}">→ 別チケット</button>`;
-    return `${to.missing ? `<span class="link sub">→ ${esc(to.name)}</span>` : `<a class="link" href="${to.hash}">→ ${esc(to.name)}</a>`}<button class="quiet link" data-jump="${c.id}" aria-label="飛び先を変更">変更</button>`;
-  };
-  // このチケットへつながっているカード
-  const backHtml = () => {
-    const from = store.all().flatMap(t => (t.id === ticket.id ? [] : t.cards.filter(c => c.to?.ticket === ticket.id).map(c => ({ ticket: t.id, card: c.id }))));
-    return from.length ? `<p class="back"><span class="sub">つながっている元</span>${from.map(x => { const { name, hash } = TF.targetOf(x); return `<a href="${hash}">← ${esc(name)}</a>`; }).join('')}</p>` : '';
+    const to = c.to && TF.targetOf(c.to), from = TF.sourcesOf(c.id).map(x => `<a class="link" href="${x.hash}">← ${esc(x.name)}</a>`).join('');
+    if (!to) return `${from}<button class="quiet link" data-jump="${c.id}">→ 別チケットのカード</button>`;
+    return `${from}${to.missing ? `<span class="link sub">→ ${esc(to.name)}</span>` : `<a class="link" href="${to.hash}">→ ${esc(to.name)}</a>`}<button class="quiet link" data-jump="${c.id}" aria-label="結ぶカードを変更">変更</button>`;
   };
   function setJump(id, to) {
     const c = ticket.cards.find(x => x.id === id), before = c.to, tid = ticket.id;
     c.to = to;
     save(); viewTicket();
-    toast(to ? `「${TF.targetOf(to).name}」につなぎました` : '別チケットへのつながりを外しました', () => change(tid, t => { const x = t.cards.find(y => y.id === id); if (x) x.to = before; }));
+    toast(to ? `「${TF.targetOf(to).name}」に結びました` : '別チケットのカードとのつながりを外しました', () => change(tid, t => { const x = t.cards.find(y => y.id === id); if (x) x.to = before; }));
   }
-  // 中身を書くチケットを新しく作り、そこへ移る
+  // 同じカードから始まるチケットを新しく作って結び、そこへ移る
   function drillDown(id) {
     const c = ticket.cards.find(x => x.id === id), t = TF.newTicket(headOf(c) || TF.nameOf(c)), from = ticket.id;
-    t.folder = ticket.folder;
+    const twin = { ...TF.newCard(c.type), name: c.name, text: c.text, parents: [] };
+    Object.assign(t, { folder: ticket.folder, view: 'free', cards: [twin] });
     try { store.put(t); } catch { return toast('保存できませんでした。容量不足の可能性があります'); }
-    c.to = { ticket: t.id, card: '' };
-    if (!save()) { c.to = null; store.remove(t.id); return; }
+    const before = c.to;
+    c.to = { ticket: t.id, card: twin.id };
+    if (!save()) { c.to = before; store.remove(t.id); return; }
     dialog.close();
     go(hashOf(c.to));
-    // 何も書いていなければ、取り消すとチケットごとなくなる
-    toast('中身を書くチケットを作りました', () => { if (store.get(t.id)?.cards.length) return toast('カードがあるので、チケットは残しました'); store.remove(t.id); const p = store.get(from), x = p?.cards.find(y => y.id === id); if (x) { x.to = null; store.put(p); } go(hashOf({ ticket: from, card: id })); });
+    // まだ何も書き足していなければ、作ったチケットごと取り消す
+    toast('このカードから始まるチケットを作りました', () => {
+      const now = store.get(t.id);
+      if (now && (now.cards.length !== 1 || now.cards[0].text !== twin.text)) return toast('書き足した内容があるので、チケットは残しました');
+      store.remove(t.id);
+      const p = store.get(from), x = p?.cards.find(y => y.id === id);
+      if (x) { x.to = before; store.put(p); }
+      go(hashOf({ ticket: from, card: id }));
+    });
   }
   function jumpDialog(id) {
     const c = ticket.cards.find(x => x.id === id), folders = store.folders();
-    const list = TF.sortTickets(store.all().filter(t => t.id !== ticket.id), 'updated', false);
-    openDialog(`「${esc(TF.labelOf(ticket, c))}」から飛ぶ先`, `<div class="row"><button class="solid" id="jump-new">新しいチケットを作る</button>${c.to ? '<button class="quiet" id="jump-off">つながりを外す</button>' : ''}</div>
-      ${list.length ? '<h3>今あるチケットから選ぶ</h3><input id="jump-q" type="search" placeholder="探す" aria-label="チケットを探す"><ul class="picks" id="jump-list"></ul>' : ''}`);
-    const norm = s => s.normalize('NFKC').toLowerCase();
-    const row = (value, name, sub = '') => `<li><button data-pick="${value}"><b>${esc(name)}</b>${sub && `<span class="sub">${esc(sub)}</span>`}</button></li>`;
-    const paint = () => {
-      const q = norm($('#jump-q').value.trim()), hits = list.filter(t => !q || norm(TF.titleOf(t)).includes(q));
-      $('#jump-list').innerHTML = hits.slice(0, 50).map(t => row(t.id, TF.titleOf(t), [folderOf(t, folders)?.name, t.doneAt && '完了'].filter(Boolean).join('・'))).join('') || '<li class="sub">見つかりません。</li>';
-    };
+    const list = TF.sortTickets(store.all().filter(t => t.id !== ticket.id && t.cards.length), 'updated', false);
+    openDialog(`「${esc(headOf(c) || TF.labelOf(ticket, c))}」と結ぶカード`, `${list.length ? '<p class="sub">チケットを開いて、カードを選びます。</p><input id="jump-q" type="search" placeholder="チケット名やカードの内容で探す" aria-label="カードを探す"><div class="picks" id="jump-list"></div>' : '<p class="sub">カードのある別のチケットが、まだありません。</p>'}
+      <div class="row" style="margin-top:18px"><button${list.length ? '' : ' class="solid"'} id="jump-new">このカードから始まるチケットを作る</button>${c.to ? '<button class="quiet" id="jump-off">つながりを外す</button>' : ''}</div>`);
     $('#jump-new').onclick = () => drillDown(id);
     if (c.to) $('#jump-off').onclick = () => { dialog.close(); setJump(id, null); };
     if (!list.length) return;
+    const norm = s => s.normalize('NFKC').toLowerCase(), brief = x => x.text.trim().replace(/\s+/g, ' ').slice(0, 50);
+    const paint = () => {
+      const q = norm($('#jump-q').value.trim());
+      const hits = list.map(t => ({ t, cards: !q || norm(TF.titleOf(t)).includes(q) ? t.cards : t.cards.filter(x => norm(`${TF.labelOf(t, x)} ${x.text}`).includes(q)) })).filter(h => h.cards.length).slice(0, 50);
+      $('#jump-list').innerHTML = hits.map(({ t, cards }) => `<details${q || hits.length === 1 ? ' open' : ''}><summary><b>${esc(TF.titleOf(t))}</b> <span class="sub">${esc([folderOf(t, folders)?.name, t.doneAt && '完了'].filter(Boolean).join('・'))}</span></summary>${cards.map(x => `<button data-pick="${x.id}" data-of="${t.id}"><b>${esc(brief(x) || '未記入')}</b><span class="sub">${esc(TF.labelOf(t, x))}</span></button>`).join('')}</details>`).join('') || '<p class="sub">見つかりません。</p>';
+    };
     paint();
     $('#jump-q').oninput = paint;
-    $('#jump-list').onclick = ev => {
-      const t = list.find(x => x.id === ev.target.closest('[data-pick]')?.dataset.pick);
-      if (!t) return;
-      const choose = card => { dialog.close(); setJump(id, { ticket: t.id, card }); };
-      if (!t.cards.length) return choose('');
-      const brief = x => x.text.trim().replace(/\s+/g, ' ').slice(0, 50);
-      openDialog(`「${esc(TF.titleOf(t))}」のどこへ飛ぶ？`, `<ul class="picks" id="jump-cards">${row('', 'チケット全体')}${t.cards.map(x => row(x.id, TF.labelOf(t, x), brief(x))).join('')}</ul>`);
-      $('#jump-cards').onclick = e => { const b = e.target.closest('[data-pick]'); if (b) choose(b.dataset.pick); };
-    };
+    $('#jump-list').onclick = ev => { const b = ev.target.closest('[data-pick]'); if (b) { dialog.close(); setJump(id, { ticket: b.dataset.of, card: b.dataset.pick }); } };
   }
 
   function viewTicket() {
     const url = TF.refUrl(ticket.ref), folders = store.folders();
     const keep = shown === ticket.id && { y: window.scrollY, x: $('#scroll')?.scrollLeft, top: $('#scroll')?.scrollTop };
     shown = ticket.id;
+    collectSources();
     main.className = ticket.cards.length ? 'wide-main' : '';
     main.innerHTML = `<a href="#start" class="sub">← チケット一覧</a>
       <textarea id="title" class="title" rows="1" placeholder="チケット名" aria-label="チケット名">${esc(ticket.title)}</textarea>
-      <div class="ref"><input id="ref" value="${esc(ticket.ref)}" placeholder="チケット番号やURL（任意）" aria-label="チケット番号やURL" autocomplete="off"><a id="open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${url ? '' : ' hidden'}>開く</a><select id="folder" aria-label="フォルダ"><option value="">未分類</option>${folders.map(f => `<option value="${f.id}"${f.id === ticket.folder ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="+">新しいフォルダ…</option></select></div>${backHtml()}
+      <div class="ref"><input id="ref" value="${esc(ticket.ref)}" placeholder="チケット番号やURL（任意）" aria-label="チケット番号やURL" autocomplete="off"><a id="open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${url ? '' : ' hidden'}>開く</a><select id="folder" aria-label="フォルダ"><option value="">未分類</option>${folders.map(f => `<option value="${f.id}"${f.id === ticket.folder ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="+">新しいフォルダ…</option></select></div>
       ${ticket.cards.length
         ? `<div class="work"><section class="map" aria-label="全体図"><header><label for="view" class="sub">全体図</label><select id="view"><option value="free">フリー</option>${TF.templates.map(t => `<option value="${t.id}"${t.id === ticket.view ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select><span class="sub hint"><span>ドラッグ</span><span>長押し</span>でつなぎ替え</span></header><div id="scroll"><div id="canvas"></div></div></section>
           <div><div class="sort"><span class="sub">並べ替え</span><button class="quiet" data-sort="level">階層順</button><button class="quiet" data-sort="branch">枝順</button></div><div id="cards">${ticket.cards.map(cardHtml).join('')}</div><div class="row add"><button class="solid" data-act="add">カードを追加</button><button data-act="template">テンプレートを追加</button></div></div></div>`
@@ -546,7 +554,8 @@
       else { actions.add(); dialog.dataset.parent = d.child; }
     } else if (d.export) exportAs(d.export);
     else if (d.node) {
-      const { to } = ticket.cards.find(c => c.id === d.node), at = to && ev.target.closest('.to') && TF.targetOf(to);
+      const mark = ev.target.closest('.to'), { to } = ticket.cards.find(c => c.id === d.node), from = TF.sourcesOf(d.node);
+      const at = mark && (mark.matches('.from') ? from.length === 1 && from[0] : TF.targetOf(to));
       if (!at) reveal(d.node); else if (at.missing) jumpDialog(d.node); else go(at.hash);
     } else if (d.jump) jumpDialog(d.jump);
     else if (d.link) linkDialog(d.link);
