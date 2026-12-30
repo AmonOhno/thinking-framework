@@ -347,6 +347,13 @@ test('控えの読み込み: 消したチケットも戻せる', async () => {
   assert.equal(s.all().length, 1);
 });
 
+test('結ぶカードの一覧: 図の枝の順に、深さと上のカードがつく', () => {
+  const card = (id, ...parents) => ({ id, type: 'memo', text: id, parents }), t = TF.normalize({ id: 'a', view: 'free', cards: [card('b2', 'b'), card('solo'), card('a1', 'a'), card('root'), card('a', 'root'), card('b', 'root')] });
+  const before = JSON.stringify(t);
+  assert.deepEqual(TF.outline(t).map(r => [r.card.id, r.depth, r.above.map(x => x.id).join('/')]), [['root', 0, ''], ['a', 1, 'root'], ['a1', 2, 'root/a'], ['b', 1, 'root'], ['b2', 2, 'root/b'], ['solo', 0, '']]);
+  assert.equal(JSON.stringify(t), before);
+});
+
 test('別チケットへのつながり: 保存しても残り、文章にも載る。壊れた指定と自分自身は外す', () => {
   const n = to => TF.normalize({ id: 'a', cards: [{ id: 'x', text: '注文管理', parents: [], to }] }).cards[0].to;
   assert.deepEqual(n({ ticket: 'b', card: 'c' }), [{ ticket: 'b', card: 'c' }]); // 版5までの形

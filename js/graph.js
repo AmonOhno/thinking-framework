@@ -174,5 +174,12 @@
     t.cards.sort((a, b) => rank.indexOf(a.id) - rank.indexOf(b.id));
   }
 
-  Object.assign(TF, { FLOWS, guess, link, clean, childrenOf, descendants, canLink, shown, setParents, addCards, removeCard, snapshot, restore, layout, sortCards });
+  // 図の枝をたどる順に、階層の深さと上のカードをつけて並べる。元のチケットは変えない
+  function outline(t) {
+    const { cards } = shown(t), { at, order, rest } = layout(cards), get = id => cards.find(c => c.id === id);
+    const above = c => { const p = get(up(c)[0]); return p ? [...above(p), p] : []; };
+    return [...order, ...rest].map(id => ({ card: get(id), depth: at.get(id)?.level || 0, above: above(get(id)) }));
+  }
+
+  Object.assign(TF, { FLOWS, guess, link, clean, childrenOf, descendants, canLink, shown, setParents, addCards, removeCard, snapshot, restore, layout, sortCards, outline });
 })();

@@ -218,10 +218,17 @@ span.link{line-height:24px}
 .card.hit{outline:3px solid var(--focus);outline-offset:2px}
 .card.hit:focus-within{outline:none}
 .picks{margin-top:12px;display:grid;gap:8px}
-.picks details{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 14px}
-.picks details[open]{padding-bottom:12px}
-.picks summary{padding:11px 0;margin:0;color:inherit;overflow-wrap:anywhere}
-.picks label{display:flex;gap:12px;align-items:center;min-height:44px;padding:6px 4px;border-top:1px solid var(--line);cursor:pointer}
+.picks h3{margin:12px 0 0;font-size:14px;color:var(--sub)}
+.picks button{display:flex;align-items:center;gap:12px;width:100%;height:auto;padding:10px 14px;text-align:left}
+.picks button span{flex:1;min-width:0;overflow-wrap:anywhere}
+.picks em{flex:none;font-style:normal;font-size:13px;font-weight:700}
+.picks i{flex:none;font-style:normal;color:var(--sub)}
+.outline{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 14px}
+.outline label{display:flex;gap:12px;align-items:center;min-height:44px;padding:6px 4px;padding-left:calc(4px + var(--d)*min(20px,3.5vw));border-top:1px solid var(--line);cursor:pointer}
+.outline label:first-child{border-top:0}
+#jump-back{margin-left:-18px}
+#jump-head h3{margin:2px 0 10px;overflow-wrap:anywhere}
+#jump-head p{margin-bottom:10px}
 .picks input{flex:none;width:20px;min-height:20px;height:20px;accent-color:var(--focus)}
 .picks label span{overflow-wrap:anywhere}
 .picks small{display:block;font-size:13px}
