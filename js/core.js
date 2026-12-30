@@ -3,7 +3,7 @@
   const TF = globalThis.TF;
   const PREFIX = 'thinking-framework:ticket:';
   const FOLDERS = 'thinking-framework:folders';
-  const DELETED = 'thinking-framework:deleted', VERSION = 4;
+  const DELETED = 'thinking-framework:deleted', VERSION = 5;
   const OLD = 'thinking-framework:entry:';
   const ARCHIVE = 'thinking-framework:v1:'; // 変換済みの旧データの控え
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -13,7 +13,10 @@
   const date = v => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : '');
   const filled = v => str(v).trim() !== '';
 
-  const newCard = type => ({ id: uid(), type, name: TF.types[type].name, text: '', parents: null });
+  const newCard = type => ({ id: uid(), type, name: TF.types[type].name, text: '', parents: null, to: null });
+  // card.to は飛び先 { ticket, card }。card が空ならチケット全体。名前は画面側が保存データから引く
+  const targetOf = () => null; // to → { name, hash, missing }
+  const bodyOf = c => [c.text.trim(), c.to && TF.targetOf(c.to)?.name && `→ ${TF.targetOf(c.to).name}`].filter(Boolean).join('\n');
 
   // 型ごとの専用の図。それ以外は自由な形（free）で描く
   const FORMS = TF.templates.map(t => t.id);
@@ -27,7 +30,7 @@
       const type = Object.hasOwn(TF.types, str(c.type)) ? c.type : 'memo';
       const id = validId(c.id) && !seen.has(c.id) ? c.id : uid();
       seen.add(id);
-      return { id, type, name: typeof c.name === 'string' ? c.name : TF.types[type].name, text: str(c.text), parents: Array.isArray(c.parents) ? c.parents.filter(validId) : null };
+      return { id, type, name: typeof c.name === 'string' ? c.name : TF.types[type].name, text: str(c.text), parents: Array.isArray(c.parents) ? c.parents.filter(validId) : null, to: isObj(c.to) && validId(c.to.ticket) && c.to.ticket !== raw.id ? { ticket: c.to.ticket, card: validId(c.to.card) ? c.to.card : '' } : null };
     });
     const createdAt = date(raw.createdAt) || new Date().toISOString();
     const isTemplate = v => TF.templates.some(t => t.id === v);
@@ -83,7 +86,7 @@
   // 未記入のカードは出力しない
   const toMarkdown = t => [
     `# ${titleOf(t)}`, t.ref.trim(),
-    ...t.cards.filter(c => filled(c.text)).map(c => `## ${headingOf(t, c)}\n\n${c.text.trim()}`),
+    ...t.cards.filter(c => bodyOf(c)).map(c => `## ${headingOf(t, c)}\n\n${bodyOf(c)}`),
   ].filter(Boolean).join('\n\n') + '\n';
 
   // 1チケットを1キーに保存するので、複数タブで別々のチケットを編集しても上書きし合わない。
@@ -165,5 +168,5 @@
   const collator = new Intl.Collator('ja', { numeric: true });
   const sortTickets = (list, key, asc) => [...list].sort((a, b) => (key === 'name' ? collator.compare(titleOf(a), titleOf(b)) : Date.parse(a[`${key}At`]) - Date.parse(b[`${key}At`])) * (asc ? 1 : -1));
 
-  Object.assign(TF, { PREFIX, FOLDERS, OLD, FORMS, uid, viewFor, newCard, newTicket, normalize, missingCards, labelOf, headingOf, linkify, sortTickets, filled, titleOf, nameOf, refUrl, toMarkdown, createStore });
+  Object.assign(TF, { PREFIX, FOLDERS, OLD, FORMS, uid, targetOf, bodyOf, viewFor, newCard, newTicket, normalize, missingCards, labelOf, headingOf, linkify, sortTickets, filled, titleOf, nameOf, refUrl, toMarkdown, createStore });
 })();

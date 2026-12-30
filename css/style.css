@@ -170,7 +170,8 @@ select:hover{border-color:var(--line)}
 .drop{outline:3px solid var(--focus)!important;outline-offset:2px}
 #scroll.drop,#scroll.nodrop{outline-offset:-4px;outline-width:2px!important;outline-style:dashed!important}
 .node.nodrop{opacity:.45}
-.link{display:block;min-height:32px;margin:-6px 0 2px 38px;padding:4px 10px;font-size:14px;text-align:left;max-width:calc(100% - 48px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.rel{display:flex;flex-wrap:wrap;margin:-6px 10px 2px 38px}
+.link{min-height:32px;padding:4px 10px;font-size:14px;text-align:left;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .checks{margin:10px 0 18px}
 .checks label{display:flex;gap:12px;align-items:center;min-height:44px;padding:6px 4px;border-bottom:1px solid var(--line);cursor:pointer}
 .checks input{flex:none;width:20px;min-height:20px;height:20px;accent-color:var(--focus)}
@@ -207,3 +208,17 @@ select:hover{border-color:var(--line)}
 .keep .row{margin-top:12px}
 #backup h2{margin:22px 0 8px;font-size:16px}
 #autosave>*+*{margin-top:12px}
+
+/* 別チケットへのつながり */
+a.link{line-height:24px;font-weight:700;max-width:calc(100% - 60px)}
+span.link{line-height:24px}
+.node .to{display:block;margin-top:3px;font-size:12px;font-style:normal;text-decoration:underline;text-underline-offset:2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer}
+.exporting .node .to{white-space:normal;overflow:visible;overflow-wrap:anywhere;text-decoration:none}
+.back{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;margin:-16px 0 24px}
+.back a{padding:8px 0;overflow-wrap:anywhere}
+.card.hit{outline:3px solid var(--focus);outline-offset:2px}
+.card.hit:focus-within{outline:none}
+.picks{margin-top:12px;display:grid;gap:8px}
+.picks button{display:block;width:100%;padding:10px 14px;text-align:left;height:auto;overflow-wrap:anywhere}
+.picks .sub{display:block;font-weight:400;font-size:14px}
+#jump-q{width:100%}
