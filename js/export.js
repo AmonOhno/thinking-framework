@@ -11,7 +11,7 @@
   };
   const lookOf = n => ({ ...looks[n.kind], ...(n.empty ? { fill: '#ffffff', stroke: '#aab2ae' } : {}) });
   const linked2html = v => TF.linkify(v).map(p => (p.url ? `<a href="${esc(p.url)}">${esc(p.text)}</a>` : esc(p.text))).join('');
-  const filledCards = t => t.cards.filter(c => TF.filled(c.text));
+  const filledCards = t => t.cards.filter(c => TF.bodyOf(c));
 
   // ---- 図をDOMから測る ----
   // 画面の幅やテーマに左右されないよう、画面外に明るい配色・固定幅で描いて測る
@@ -36,7 +36,7 @@
       const nodes = all('.node').map(el => {
         const c = cards.get(el.dataset.node);
         const kind = ['on', 'answer', 'risk'].find(k => el.classList.contains(k)) || 'plain';
-        return { key: c.id, ...box(el), kind, empty: !TF.filled(c.text), label: el.querySelector('small').textContent, text: el.querySelector('span').textContent };
+        return { key: c.id, ...box(el), kind, empty: !TF.filled(c.text), label: el.querySelector('small').textContent, text: [...el.querySelectorAll('span, .to')].map(x => x.textContent).join('\n') };
       });
       const groups = all('[data-key^="g-"], .rest').map(el => ({
         key: el.dataset.key || 'g-rest', ...box(el),
@@ -173,7 +173,7 @@
 <style>body{margin:0 auto;max-width:960px;padding:32px 20px 64px;background:#fff;color:${INK};font:16px/1.8 ${FONT}}h1{font-size:28px;line-height:1.4;margin:0}h2{font-size:17px;margin:28px 0 4px}p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ref{color:${SUB}}figure{margin:28px 0;overflow-x:auto}svg{display:block;margin:auto;${s.w > 1400 ? '' : 'max-width:100%;height:auto'}}section{break-inside:avoid}</style></head>
 <body><h1>${title}</h1>${t.ref.trim() ? `<p class="ref">${url ? `<a href="${esc(url)}">${esc(url)}</a>` : esc(t.ref.trim())}</p>` : ''}
 <figure>${toSvg(s, ` role="img" aria-label="全体図"`)}</figure>
-${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${linked2html(c.text.trim())}</p></section>`).join('\n')}
+${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${linked2html(TF.bodyOf(c))}</p></section>`).join('\n')}
 </body></html>
 `;
   }
@@ -257,7 +257,7 @@ ${filledCards(t).map(c => `<section><h2>${esc(TF.headingOf(t, c))}</h2><p>${link
     if (big && filledCards(t).length) newPage();
     for (const c of filledCards(t)) {
       write(TF.headingOf(t, c), 12, { bold: true, keep: 18 });
-      write(c.text.trim(), 11, { gap: 12 });
+      write(TF.bodyOf(c), 11, { gap: 12 });
     }
 
     const jpegs = await Promise.all(pages.map(p => new Promise((ok, ng) => p.canvas.toBlob(async b => (b ? ok(new Uint8Array(await b.arrayBuffer())) : ng(new Error('画像を作れませんでした'))), 'image/jpeg', 0.93))));

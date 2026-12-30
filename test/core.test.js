@@ -346,3 +346,19 @@ test('控えの読み込み: 消したチケットも戻せる', async () => {
   s.importJson(json);
   assert.equal(s.all().length, 1);
 });
+
+test('別チケットへのつながり: 保存しても残り、文章にも載る。壊れた指定と自分自身は外す', () => {
+  const n = to => TF.normalize({ id: 'a', cards: [{ id: 'x', text: '注文管理', parents: [], to }] }).cards[0].to;
+  assert.deepEqual(n({ ticket: 'b', card: 'c' }), { ticket: 'b', card: 'c' });
+  assert.deepEqual(n({ ticket: 'b', card: '"><b>' }), { ticket: 'b', card: '' });
+  for (const bad of ['b', { ticket: 'a' }, { ticket: '<b>' }, undefined]) assert.equal(n(bad), null);
+  const s = TF.createStore(memory()), t = TF.normalize({ id: 'a', cards: [{ id: 'x', parents: [], to: { ticket: 'b' } }] });
+  s.put(t);
+  const copy = TF.createStore(memory()); copy.importJson(s.exportJson());
+  assert.deepEqual(copy.get('a'), t);
+  const keep = TF.targetOf;
+  TF.targetOf = () => ({ name: '<子>' });
+  assert.match(TF.toMarkdown(t), /→ <子>/);
+  assert.match(TF.diagram(t).html, /class="to">→ &lt;子&gt;/);
+  TF.targetOf = keep;
+});

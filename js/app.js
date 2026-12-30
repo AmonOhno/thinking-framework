@@ -194,7 +194,7 @@
     return `<article class="card" data-card="${c.id}"><header>
       <button class="quiet grip" aria-label="${esc(TF.nameOf(c))}を並べ替え（上下キーでも移動）" title="ドラッグで並べ替え">⠿</button>
       <input id="n-${c.id}" value="${esc(c.name)}" placeholder="${esc(t.name)}" aria-label="カードの名前" autocomplete="off"><span class="num sub"></span>
-      <button class="quiet" data-del="${c.id}" aria-label="${esc(TF.nameOf(c))}を削除" title="削除">×</button></header>${isTree() ? `<button class="quiet link" data-link="${c.id}"></button>` : ''}
+      <button class="quiet" data-del="${c.id}" aria-label="${esc(TF.nameOf(c))}を削除" title="削除">×</button></header><div class="rel">${isTree() ? `<button class="quiet link" data-link="${c.id}"></button>` : ''}${jumpHtml(c)}</div>
       <div class="text"><textarea id="x-${c.id}" rows="2" aria-label="${esc(TF.nameOf(c))}の内容" placeholder="${esc(t.ask + (t.ex ? `\n例：${t.ex}` : ''))}">${esc(c.text)}</textarea><div class="links">${linksHtml(c.text)}</div></div></article>`;
   };
   // 入力欄の上に同じ文章を重ね、URLだけを押せるようにする。書いている間は隠れる
@@ -217,6 +217,70 @@
   };
 
   let shown = '';
+  // ---- 別チケットへのつながり ----
+  const headOf = c => c.text.trim().split(/[\n：]/)[0].slice(0, 60);
+  const hashOf = to => `#t-${to.ticket}${to.card ? `-${to.card}` : ''}`;
+  TF.targetOf = to => {
+    const t = to.ticket === ticket?.id ? ticket : store.get(to.ticket);
+    if (!t) return { name: '削除されたチケット', missing: true };
+    const c = to.card && t.cards.find(x => x.id === to.card);
+    return { name: TF.titleOf(t) + (c ? ` › ${headOf(c) || TF.labelOf(t, c)}` : ''), hash: hashOf({ ticket: t.id, card: c ? c.id : '' }) };
+  };
+  const jumpHtml = c => {
+    const to = c.to && TF.targetOf(c.to);
+    if (!to) return `<button class="quiet link" data-jump="${c.id}">→ 別チケット</button>`;
+    return `${to.missing ? `<span class="link sub">→ ${esc(to.name)}</span>` : `<a class="link" href="${to.hash}">→ ${esc(to.name)}</a>`}<button class="quiet link" data-jump="${c.id}" aria-label="飛び先を変更">変更</button>`;
+  };
+  // このチケットへつながっているカード
+  const backHtml = () => {
+    const from = store.all().flatMap(t => (t.id === ticket.id ? [] : t.cards.filter(c => c.to?.ticket === ticket.id).map(c => ({ ticket: t.id, card: c.id }))));
+    return from.length ? `<p class="back"><span class="sub">つながっている元</span>${from.map(x => { const { name, hash } = TF.targetOf(x); return `<a href="${hash}">← ${esc(name)}</a>`; }).join('')}</p>` : '';
+  };
+  function setJump(id, to) {
+    const c = ticket.cards.find(x => x.id === id), before = c.to, tid = ticket.id;
+    c.to = to;
+    save(); viewTicket();
+    toast(to ? `「${TF.targetOf(to).name}」につなぎました` : '別チケットへのつながりを外しました', () => change(tid, t => { const x = t.cards.find(y => y.id === id); if (x) x.to = before; }));
+  }
+  // 中身を書くチケットを新しく作り、そこへ移る
+  function drillDown(id) {
+    const c = ticket.cards.find(x => x.id === id), t = TF.newTicket(headOf(c) || TF.nameOf(c)), from = ticket.id;
+    t.folder = ticket.folder;
+    try { store.put(t); } catch { return toast('保存できませんでした。容量不足の可能性があります'); }
+    c.to = { ticket: t.id, card: '' };
+    if (!save()) { c.to = null; store.remove(t.id); return; }
+    dialog.close();
+    go(hashOf(c.to));
+    // 何も書いていなければ、取り消すとチケットごとなくなる
+    toast('中身を書くチケットを作りました', () => { if (store.get(t.id)?.cards.length) return toast('カードがあるので、チケットは残しました'); store.remove(t.id); const p = store.get(from), x = p?.cards.find(y => y.id === id); if (x) { x.to = null; store.put(p); } go(hashOf({ ticket: from, card: id })); });
+  }
+  function jumpDialog(id) {
+    const c = ticket.cards.find(x => x.id === id), folders = store.folders();
+    const list = TF.sortTickets(store.all().filter(t => t.id !== ticket.id), 'updated', false);
+    openDialog(`「${esc(TF.labelOf(ticket, c))}」から飛ぶ先`, `<div class="row"><button class="solid" id="jump-new">新しいチケットを作る</button>${c.to ? '<button class="quiet" id="jump-off">つながりを外す</button>' : ''}</div>
+      ${list.length ? '<h3>今あるチケットから選ぶ</h3><input id="jump-q" type="search" placeholder="探す" aria-label="チケットを探す"><ul class="picks" id="jump-list"></ul>' : ''}`);
+    const norm = s => s.normalize('NFKC').toLowerCase();
+    const row = (value, name, sub = '') => `<li><button data-pick="${value}"><b>${esc(name)}</b>${sub && `<span class="sub">${esc(sub)}</span>`}</button></li>`;
+    const paint = () => {
+      const q = norm($('#jump-q').value.trim()), hits = list.filter(t => !q || norm(TF.titleOf(t)).includes(q));
+      $('#jump-list').innerHTML = hits.slice(0, 50).map(t => row(t.id, TF.titleOf(t), [folderOf(t, folders)?.name, t.doneAt && '完了'].filter(Boolean).join('・'))).join('') || '<li class="sub">見つかりません。</li>';
+    };
+    $('#jump-new').onclick = () => drillDown(id);
+    if (c.to) $('#jump-off').onclick = () => { dialog.close(); setJump(id, null); };
+    if (!list.length) return;
+    paint();
+    $('#jump-q').oninput = paint;
+    $('#jump-list').onclick = ev => {
+      const t = list.find(x => x.id === ev.target.closest('[data-pick]')?.dataset.pick);
+      if (!t) return;
+      const choose = card => { dialog.close(); setJump(id, { ticket: t.id, card }); };
+      if (!t.cards.length) return choose('');
+      const brief = x => x.text.trim().replace(/\s+/g, ' ').slice(0, 50);
+      openDialog(`「${esc(TF.titleOf(t))}」のどこへ飛ぶ？`, `<ul class="picks" id="jump-cards">${row('', 'チケット全体')}${t.cards.map(x => row(x.id, TF.labelOf(t, x), brief(x))).join('')}</ul>`);
+      $('#jump-cards').onclick = e => { const b = e.target.closest('[data-pick]'); if (b) choose(b.dataset.pick); };
+    };
+  }
+
   function viewTicket() {
     const url = TF.refUrl(ticket.ref), folders = store.folders();
     const keep = shown === ticket.id && { y: window.scrollY, x: $('#scroll')?.scrollLeft, top: $('#scroll')?.scrollTop };
@@ -224,7 +288,7 @@
     main.className = ticket.cards.length ? 'wide-main' : '';
     main.innerHTML = `<a href="#start" class="sub">← チケット一覧</a>
       <textarea id="title" class="title" rows="1" placeholder="チケット名" aria-label="チケット名">${esc(ticket.title)}</textarea>
-      <div class="ref"><input id="ref" value="${esc(ticket.ref)}" placeholder="チケット番号やURL（任意）" aria-label="チケット番号やURL" autocomplete="off"><a id="open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${url ? '' : ' hidden'}>開く</a><select id="folder" aria-label="フォルダ"><option value="">未分類</option>${folders.map(f => `<option value="${f.id}"${f.id === ticket.folder ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="+">新しいフォルダ…</option></select></div>
+      <div class="ref"><input id="ref" value="${esc(ticket.ref)}" placeholder="チケット番号やURL（任意）" aria-label="チケット番号やURL" autocomplete="off"><a id="open" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${url ? '' : ' hidden'}>開く</a><select id="folder" aria-label="フォルダ"><option value="">未分類</option>${folders.map(f => `<option value="${f.id}"${f.id === ticket.folder ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="+">新しいフォルダ…</option></select></div>${backHtml()}
       ${ticket.cards.length
         ? `<div class="work"><section class="map" aria-label="全体図"><header><label for="view" class="sub">全体図</label><select id="view"><option value="free">フリー</option>${TF.templates.map(t => `<option value="${t.id}"${t.id === ticket.view ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select><span class="sub hint"><span>ドラッグ</span><span>長押し</span>でつなぎ替え</span></header><div id="scroll"><div id="canvas"></div></div></section>
           <div><div class="sort"><span class="sub">並べ替え</span><button class="quiet" data-sort="level">階層順</button><button class="quiet" data-sort="branch">枝順</button></div><div id="cards">${ticket.cards.map(cardHtml).join('')}</div><div class="row add"><button class="solid" data-act="add">カードを追加</button><button data-act="template">テンプレートを追加</button></div></div></div>`
@@ -295,7 +359,7 @@
   function openDialog(title, body) {
     dialog.innerHTML = `<header><h2 id="dialog-title">${title}</h2><button class="quiet" data-act="close">閉じる</button></header>${body}`;
     delete dialog.dataset.parent;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
   }
 
   const templateOf = id => TF.templates.find(t => t.id === id);
@@ -481,7 +545,10 @@
       if (d.kind) addCards([TF.newCard(d.kind)], { parent: d.child });
       else { actions.add(); dialog.dataset.parent = d.child; }
     } else if (d.export) exportAs(d.export);
-    else if (d.node) reveal(d.node);
+    else if (d.node) {
+      const { to } = ticket.cards.find(c => c.id === d.node), at = to && ev.target.closest('.to') && TF.targetOf(to);
+      if (!at) reveal(d.node); else if (at.missing) jumpDialog(d.node); else go(at.hash);
+    } else if (d.jump) jumpDialog(d.jump);
     else if (d.link) linkDialog(d.link);
     else if ('folder' in d) { setPrefs({ folder: d.folder }); paintHits(); }
     else if (d.sort) {
@@ -578,11 +645,14 @@
   // ---- 画面の切り替え ----
   function route() {
     if (dialog.open) dialog.close();
-    const id = /^[te]-([a-z0-9]+)$/i.exec(location.hash.slice(1))?.[1];
+    const [, id, card] = /^[te]-([a-z0-9]+)(?:-([a-z0-9]+))?$/i.exec(location.hash.slice(1)) || [];
     ticket = id ? store.get(id) : null;
     shown = '';
     if (ticket) viewTicket(); else { viewList(); if (id) toast('このチケットは見つかりませんでした'); }
     window.scrollTo(0, 0);
+    // カードを指すリンクなら、そのカードを示す。すぐ書き始めるとは限らないので、入力欄は開かない
+    active = ticket?.cards.some(c => c.id === card) ? card : '';
+    if (active) { markActive(); const el = $(`[data-card="${active}"]`); el.classList.add('hit'); el.scrollIntoView({ block: 'start' }); }
   }
   const go = h => { if (location.hash === h) route(); else location.hash = h; };
 
