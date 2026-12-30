@@ -21,7 +21,7 @@
     const long = ticket.cards.some(c => c.text.length > 90);
     host.className = `exporting${long ? ' long' : ''}`;
     host.setAttribute('aria-hidden', 'true');
-    const d = TF.diagram(ticket);
+    const d = TF.diagram(ticket, { full: true });
     host.innerHTML = `<div class="canvas">${d.html}</div>`;
     document.body.append(host);
     try {

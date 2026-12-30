@@ -347,11 +347,19 @@ test('控えの読み込み: 消したチケットも戻せる', async () => {
   assert.equal(s.all().length, 1);
 });
 
+test('結ぶカードの一覧: 図の枝の順に、深さと上のカードがつく', () => {
+  const card = (id, ...parents) => ({ id, type: 'memo', text: id, parents }), t = TF.normalize({ id: 'a', view: 'free', cards: [card('b2', 'b'), card('solo'), card('a1', 'a'), card('root'), card('a', 'root'), card('b', 'root')] });
+  const before = JSON.stringify(t);
+  assert.deepEqual(TF.outline(t).map(r => [r.card.id, r.depth, r.above.map(x => x.id).join('/')]), [['root', 0, ''], ['a', 1, 'root'], ['a1', 2, 'root/a'], ['b', 1, 'root'], ['b2', 2, 'root/b'], ['solo', 0, '']]);
+  assert.equal(JSON.stringify(t), before);
+});
+
 test('別チケットへのつながり: 保存しても残り、文章にも載る。壊れた指定と自分自身は外す', () => {
   const n = to => TF.normalize({ id: 'a', cards: [{ id: 'x', text: '注文管理', parents: [], to }] }).cards[0].to;
-  assert.deepEqual(n({ ticket: 'b', card: 'c' }), { ticket: 'b', card: 'c' });
-  assert.deepEqual(n({ ticket: 'b', card: '"><b>' }), { ticket: 'b', card: '' });
-  for (const bad of ['b', { ticket: 'a' }, { ticket: '<b>' }, undefined]) assert.equal(n(bad), null);
+  assert.deepEqual(n({ ticket: 'b', card: 'c' }), [{ ticket: 'b', card: 'c' }]); // 版5までの形
+  assert.deepEqual(n({ ticket: 'b', card: '"><b>' }), [{ ticket: 'b', card: '' }]);
+  for (const bad of ['b', { ticket: 'a' }, { ticket: '<b>' }, undefined, null, [null, 'b']]) assert.deepEqual(n(bad), []);
+  assert.deepEqual(n([{ ticket: 'b', card: 'c' }, { ticket: 'b', card: 'd' }, { ticket: 'a' }, { ticket: 'b', card: 'c' }]), [{ ticket: 'b', card: 'c' }, { ticket: 'b', card: 'd' }]);
   const s = TF.createStore(memory()), t = TF.normalize({ id: 'a', cards: [{ id: 'x', parents: [], to: { ticket: 'b' } }] });
   s.put(t);
   const copy = TF.createStore(memory()); copy.importJson(s.exportJson());
@@ -360,5 +368,11 @@ test('別チケットへのつながり: 保存しても残り、文章にも載
   TF.targetOf = () => ({ name: '<子>' });
   assert.match(TF.toMarkdown(t), /→ <子>/);
   assert.match(TF.diagram(t).html, /class="to">→ &lt;子&gt;/);
+  // 2枚以上は図ではまとめ、文章と書き出しにはすべて載せる
+  t.cards[0].to.push({ ticket: 'c', card: '' });
+  TF.targetOf = to => ({ name: `相手${to.ticket}` });
+  assert.match(TF.toMarkdown(t), /→ 相手b\n→ 相手c/);
+  assert.match(TF.diagram(t).html, /→ 2枚のカード/);
+  assert.match(TF.diagram(t, { full: true }).html, /→ 相手b<.*→ 相手c</);
   TF.targetOf = keep;
 });

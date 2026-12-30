@@ -3,7 +3,7 @@
   const TF = globalThis.TF;
   const PREFIX = 'thinking-framework:ticket:';
   const FOLDERS = 'thinking-framework:folders';
-  const DELETED = 'thinking-framework:deleted', VERSION = 5;
+  const DELETED = 'thinking-framework:deleted', VERSION = 6;
   const OLD = 'thinking-framework:entry:';
   const ARCHIVE = 'thinking-framework:v1:'; // 変換済みの旧データの控え
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -13,11 +13,16 @@
   const date = v => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : '');
   const filled = v => str(v).trim() !== '';
 
-  const newCard = type => ({ id: uid(), type, name: TF.types[type].name, text: '', parents: null, to: null });
-  // card.to は、結んだ相手のカード { ticket, card }。名前と、結ばれている元は、画面側が保存データから引く
+  const newCard = type => ({ id: uid(), type, name: TF.types[type].name, text: '', parents: null, to: [] });
+  // card.to は、結んだ相手のカード { ticket, card } の配列。名前と、結ばれている元は、画面側が保存データから引く
   const targetOf = () => null; // to → { name, hash, missing }
   const sourcesOf = () => []; // カードの id → [{ name, hash }]
-  const bodyOf = c => [c.text.trim(), c.to && TF.targetOf(c.to)?.name && `→ ${TF.targetOf(c.to).name}`].filter(Boolean).join('\n');
+  const bodyOf = c => [c.text.trim(), ...c.to.map(to => TF.targetOf(to)?.name).filter(Boolean).map(name => `→ ${name}`)].filter(Boolean).join('\n');
+  // 版5までは相手が1つだけで、配列ではなかった
+  const cleanTo = (to, self) => {
+    const list = (Array.isArray(to) ? to : [to]).filter(x => isObj(x) && validId(x.ticket) && x.ticket !== self).map(x => ({ ticket: x.ticket, card: validId(x.card) ? x.card : '' }));
+    return list.filter((x, i) => list.findIndex(y => y.ticket === x.ticket && y.card === x.card) === i);
+  };
 
   // 型ごとの専用の図。それ以外は自由な形（free）で描く
   const FORMS = TF.templates.map(t => t.id);
@@ -31,7 +36,7 @@
       const type = Object.hasOwn(TF.types, str(c.type)) ? c.type : 'memo';
       const id = validId(c.id) && !seen.has(c.id) ? c.id : uid();
       seen.add(id);
-      return { id, type, name: typeof c.name === 'string' ? c.name : TF.types[type].name, text: str(c.text), parents: Array.isArray(c.parents) ? c.parents.filter(validId) : null, to: isObj(c.to) && validId(c.to.ticket) && c.to.ticket !== raw.id ? { ticket: c.to.ticket, card: validId(c.to.card) ? c.to.card : '' } : null };
+      return { id, type, name: typeof c.name === 'string' ? c.name : TF.types[type].name, text: str(c.text), parents: Array.isArray(c.parents) ? c.parents.filter(validId) : null, to: cleanTo(c.to, raw.id) };
     });
     const createdAt = date(raw.createdAt) || new Date().toISOString();
     const isTemplate = v => TF.templates.some(t => t.id === v);

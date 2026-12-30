@@ -102,15 +102,17 @@
 
   views.hypothesis = views.free;
 
-  function diagram(ticket) {
+  // full: 結んだ相手をまとめずに、すべて書く（書き出し用）
+  function diagram(ticket, { full = false } = {}) {
     ticket = TF.shown(ticket);
     const used = new Set();
     const of = type => ticket.cards.filter(c => c.type === type);
     const node = (c, { text = c.text, on = false, note = '' } = {}) => {
       used.add(c.id);
       const cls = ['node', ANSWERS.includes(c.type) && 'answer', c.type === 'risk' && 'risk', !TF.filled(c.text) && 'empty', on && 'on'].filter(Boolean).join(' ');
-      const to = c.to && TF.targetOf(c.to), from = TF.sourcesOf(c.id);
-      return `<button class="${cls}" data-key="${c.id}" data-node="${c.id}"><small>${esc(TF.labelOf(ticket, c))}${note && `・${note}`}</small><span>${TF.filled(text) ? esc(text.trim()) : '未記入'}</span>${to ? `<em class="to">→ ${esc(to.name)}</em>` : ''}${from.length ? `<em class="to from">← ${from.length > 1 ? `${from.length}枚のカード` : esc(from[0].name)}</em>` : ''}</button>`;
+      const to = c.to.map(TF.targetOf).filter(Boolean), from = TF.sourcesOf(c.id);
+      const mark = (list, sign, cls) => (list.length > 1 && !full ? [`${list.length}枚のカード`] : list.map(x => x.name)).map(s => `<em class="${cls}">${sign} ${esc(s)}</em>`).join('');
+      return `<button class="${cls}" data-key="${c.id}" data-node="${c.id}"><small>${esc(TF.labelOf(ticket, c))}${note && `・${note}`}</small><span>${TF.filled(text) ? esc(text.trim()) : '未記入'}</span>${mark(to, '→', 'to')}${mark(from, '←', 'to from')}</button>`;
     };
     const cols = (n, html) => `<div class="cols" style="--n:${n}">${html}</div>`;
     const layer = cards => (cards.length ? cols(cards.length, cards.map(c => node(c)).join('')) : '');
