@@ -221,7 +221,13 @@ span.link{line-height:24px}
 .picks details{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 14px}
 .picks details[open]{padding-bottom:12px}
 .picks summary{padding:11px 0;margin:0;color:inherit;overflow-wrap:anywhere}
-.picks button{display:block;width:100%;height:auto;margin-top:6px;padding:8px 14px;text-align:left;overflow-wrap:anywhere}
-.picks button b{font-weight:400}
-.picks button .sub{display:block;font-weight:400;font-size:13px}
+.picks label{display:flex;gap:12px;align-items:center;min-height:44px;padding:6px 4px;border-top:1px solid var(--line);cursor:pointer}
+.picks input{flex:none;width:20px;min-height:20px;height:20px;accent-color:var(--focus)}
+.picks label span{overflow-wrap:anywhere}
+.picks small{display:block;font-size:13px}
+.tie{display:flex;max-width:100%;min-width:0}
+.tie .link{max-width:none;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.picks+.row{position:sticky;bottom:-22px;margin-bottom:-22px;padding:12px 0 22px;background:var(--bg)}
+.tie button{flex:none;min-height:32px;height:32px;padding:0 10px}
+.goes a,.goes span{display:flex;align-items:center;min-height:44px;padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;font-weight:700}
 #jump-q{width:100%}

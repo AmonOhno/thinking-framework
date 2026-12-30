@@ -233,20 +233,30 @@
   function collectSources() {
     sources = new Map();
     for (const t of store.all()) if (t.id !== ticket.id) for (const c of t.cards) {
-      const mine = c.to?.ticket === ticket.id && cardAt(ticket, c.to.card);
-      if (mine) sources.set(mine.id, [...TF.sourcesOf(mine.id), { name: pathOf(t, c), hash: hashOf({ ticket: t.id, card: c.id }) }]);
+      for (const mine of new Set(c.to.filter(x => x.ticket === ticket.id).map(x => cardAt(ticket, x.card)))) {
+        if (mine) sources.set(mine.id, [...TF.sourcesOf(mine.id), { name: pathOf(t, c), hash: hashOf({ ticket: t.id, card: c.id }) }]);
+      }
     }
   }
   const jumpHtml = c => {
-    const to = c.to && TF.targetOf(c.to), from = TF.sourcesOf(c.id).map(x => `<a class="link" href="${x.hash}">← ${esc(x.name)}</a>`).join('');
-    if (!to) return `${from}<button class="quiet link" data-jump="${c.id}">→ 別チケットのカード</button>`;
-    return `${from}${to.missing ? `<span class="link sub">→ ${esc(to.name)}</span>` : `<a class="link" href="${to.hash}">→ ${esc(to.name)}</a>`}<button class="quiet link" data-jump="${c.id}" aria-label="結ぶカードを変更">変更</button>`;
+    const from = TF.sourcesOf(c.id).map(x => `<a class="link" href="${x.hash}">← ${esc(x.name)}</a>`).join('');
+    const to = c.to.map(TF.targetOf).map((x, i) => `<span class="tie">${x.missing ? `<span class="link sub">→ ${esc(x.name)}</span>` : `<a class="link" href="${x.hash}">→ ${esc(x.name)}</a>`}<button class="quiet" data-untie="${c.id}" data-i="${i}" aria-label="「${esc(x.name)}」とのつながりを外す" title="つながりを外す">×</button></span>`).join('');
+    return `${from}${to}<button class="quiet link" data-jump="${c.id}">${to ? '→ 結ぶカードを追加・変更' : '→ 別チケットのカード'}</button>`;
   };
   function setJump(id, to) {
     const c = ticket.cards.find(x => x.id === id), before = c.to, tid = ticket.id;
+    const added = to.filter(x => !before.includes(x)), gone = before.filter(x => !to.includes(x));
+    if (!added.length && !gone.length) return;
     c.to = to;
     save(); viewTicket();
-    toast(to ? `「${TF.targetOf(to).name}」に結びました` : '別チケットのカードとのつながりを外しました', () => change(tid, t => { const x = t.cards.find(y => y.id === id); if (x) x.to = before; }));
+    const what = list => (list.length > 1 ? `${list.length}枚のカード` : `「${TF.targetOf(list[0]).name}」`);
+    toast([added.length && `${what(added)}と結びました`, gone.length && `${what(gone)}とのつながりを外しました`].filter(Boolean).join('。'), () => change(tid, t => { const x = t.cards.find(y => y.id === id); if (x) x.to = before; }));
+  }
+  // 図の「→ 3枚のカード」「← 3枚のカード」から、行き先を選ぶ
+  function goDialog(id, list, sign) {
+    const c = ticket.cards.find(x => x.id === id);
+    openDialog(`「${esc(headOf(c) || TF.labelOf(ticket, c))}」${sign === '→' ? 'が結んでいる' : 'に結ばれている'}カード`, `<ul class="goes">${list.map(x => `<li>${x.missing ? `<span class="sub">${sign} ${esc(x.name)}</span>` : `<a href="${x.hash}">${sign} ${esc(x.name)}</a>`}</li>`).join('')}</ul>`);
+    dialog.querySelector('.goes').onclick = ev => { if (ev.target.closest('a')) dialog.close(); };
   }
   // 同じカードから始まるチケットを新しく作って結び、そこへ移る
   function drillDown(id) {
@@ -255,10 +265,11 @@
     Object.assign(t, { folder: ticket.folder, view: 'free', cards: [twin] });
     try { store.put(t); } catch { return toast('保存できませんでした。容量不足の可能性があります'); }
     const before = c.to;
-    c.to = { ticket: t.id, card: twin.id };
+    const link = { ticket: t.id, card: twin.id };
+    c.to = [...before, link];
     if (!save()) { c.to = before; store.remove(t.id); return; }
     dialog.close();
-    go(hashOf(c.to));
+    go(hashOf(link));
     // まだ何も書き足していなければ、作ったチケットごと取り消す
     toast('このカードから始まるチケットを作りました', () => {
       const now = store.get(t.id);
@@ -272,20 +283,30 @@
   function jumpDialog(id) {
     const c = ticket.cards.find(x => x.id === id), folders = store.folders();
     const list = TF.sortTickets(store.all().filter(t => t.id !== ticket.id && t.cards.length), 'updated', false);
-    openDialog(`「${esc(headOf(c) || TF.labelOf(ticket, c))}」と結ぶカード`, `${list.length ? '<p class="sub">チケットを開いて、カードを選びます。</p><input id="jump-q" type="search" placeholder="チケット名やカードの内容で探す" aria-label="カードを探す"><div class="picks" id="jump-list"></div>' : '<p class="sub">カードのある別のチケットが、まだありません。</p>'}
-      <div class="row" style="margin-top:18px"><button${list.length ? '' : ' class="solid"'} id="jump-new">このカードから始まるチケットを作る</button>${c.to ? '<button class="quiet" id="jump-off">つながりを外す</button>' : ''}</div>`);
+    openDialog(`「${esc(headOf(c) || TF.labelOf(ticket, c))}」と結ぶカード`, `${list.length ? '<p class="sub">チケットを開いて、結ぶカードを選びます。いくつでも選べます。</p><input id="jump-q" type="search" placeholder="チケット名やカードの内容で探す" aria-label="カードを探す"><div class="picks" id="jump-list"></div>' : '<p class="sub">カードのある別のチケットが、まだありません。</p>'}
+      <div class="row" style="margin-top:18px">${list.length ? '<button class="solid" id="jump-ok"></button>' : ''}<button${list.length ? '' : ' class="solid"'} id="jump-new">このカードから始まるチケットを作る</button></div>`);
     $('#jump-new').onclick = () => drillDown(id);
-    if (c.to) $('#jump-off').onclick = () => { dialog.close(); setJump(id, null); };
     if (!list.length) return;
+    // 探し直しても選んだものが残るよう、画面とは別に持つ。削除された相手も、外すまでは残す
+    const keyOf = (t, x) => `${t}-${x}`, chosen = new Map(c.to.map(to => {
+      const t = list.find(x => x.id === to.ticket);
+      return [keyOf(to.ticket, (t && cardAt(t, to.card)?.id) || to.card), to];
+    }));
+    const count = () => { $('#jump-ok').textContent = `決定（${chosen.size}枚）`; };
     const norm = s => s.normalize('NFKC').toLowerCase(), brief = x => x.text.trim().replace(/\s+/g, ' ').slice(0, 50);
     const paint = () => {
       const q = norm($('#jump-q').value.trim());
       const hits = list.map(t => ({ t, cards: !q || norm(TF.titleOf(t)).includes(q) ? t.cards : t.cards.filter(x => norm(`${TF.labelOf(t, x)} ${x.text}`).includes(q)) })).filter(h => h.cards.length).slice(0, 50);
-      $('#jump-list').innerHTML = hits.map(({ t, cards }) => `<details${q || hits.length === 1 ? ' open' : ''}><summary><b>${esc(TF.titleOf(t))}</b> <span class="sub">${esc([folderOf(t, folders)?.name, t.doneAt && '完了'].filter(Boolean).join('・'))}</span></summary>${cards.map(x => `<button data-pick="${x.id}" data-of="${t.id}"><b>${esc(brief(x) || '未記入')}</b><span class="sub">${esc(TF.labelOf(t, x))}</span></button>`).join('')}</details>`).join('') || '<p class="sub">見つかりません。</p>';
+      $('#jump-list').innerHTML = hits.map(({ t, cards }) => `<details${q || hits.length === 1 || cards.some(x => chosen.has(keyOf(t.id, x.id))) ? ' open' : ''}><summary><b>${esc(TF.titleOf(t))}</b> <span class="sub">${esc([folderOf(t, folders)?.name, t.doneAt && '完了'].filter(Boolean).join('・'))}</span></summary>${cards.map(x => `<label><input type="checkbox" data-pick="${x.id}" data-of="${t.id}"${chosen.has(keyOf(t.id, x.id)) ? ' checked' : ''}><span>${esc(brief(x) || '未記入')}<small class="sub">${esc(TF.labelOf(t, x))}</small></span></label>`).join('')}</details>`).join('') || '<p class="sub">見つかりません。</p>';
     };
-    paint();
+    paint(); count();
     $('#jump-q').oninput = paint;
-    $('#jump-list').onclick = ev => { const b = ev.target.closest('[data-pick]'); if (b) { dialog.close(); setJump(id, { ticket: b.dataset.of, card: b.dataset.pick }); } };
+    $('#jump-list').onchange = ev => {
+      const { pick, of } = ev.target.dataset, key = keyOf(of, pick);
+      if (ev.target.checked) chosen.set(key, c.to.find(x => keyOf(x.ticket, x.card) === key) || { ticket: of, card: pick }); else chosen.delete(key);
+      count();
+    };
+    $('#jump-ok').onclick = () => { dialog.close(); setJump(id, [...chosen.values()]); };
   }
 
   function viewTicket() {
@@ -555,9 +576,10 @@
     } else if (d.export) exportAs(d.export);
     else if (d.node) {
       const mark = ev.target.closest('.to'), { to } = ticket.cards.find(c => c.id === d.node), from = TF.sourcesOf(d.node);
-      const at = mark && (mark.matches('.from') ? from.length === 1 && from[0] : TF.targetOf(to));
-      if (!at) reveal(d.node); else if (at.missing) jumpDialog(d.node); else go(at.hash);
+      const back = mark?.matches('.from'), list = !mark ? [] : back ? from : to.map(TF.targetOf);
+      if (!list.length) reveal(d.node); else if (list.length > 1) goDialog(d.node, list, back ? '←' : '→'); else if (list[0].missing) jumpDialog(d.node); else go(list[0].hash);
     } else if (d.jump) jumpDialog(d.jump);
+    else if (d.untie) setJump(d.untie, ticket.cards.find(c => c.id === d.untie).to.filter((_, i) => i !== Number(d.i)));
     else if (d.link) linkDialog(d.link);
     else if ('folder' in d) { setPrefs({ folder: d.folder }); paintHits(); }
     else if (d.sort) {
