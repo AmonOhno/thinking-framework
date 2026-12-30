@@ -14,7 +14,12 @@
       return { get length() { return m.size; }, key: i => [...m.keys()][i], getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) };
     }
   })();
-  const store = TF.createStore(storage);
+  const store = TF.createStore(storage, () => sync?.touch());
+  // フォルダへの自動保存。対応していないブラウザと埋め込み表示では使えない
+  const sync = !embedded && 'showDirectoryPicker' in window && TF.createSync({
+    store, onState: paintSync, onMerge: merged,
+    pick: () => window.showDirectoryPicker({ id: 'thinking-framework', mode: 'readwrite' }),
+  });
 
   let ticket = null; // 開いているチケット
   let query = '';
@@ -75,15 +80,17 @@
     if (prefs.folder && prefs.folder !== 'none' && !folders.some(f => f.id === prefs.folder)) setPrefs({ folder: '' });
     main.className = '';
     main.innerHTML = `<h1>チケット</h1>
+      <div id="keep" class="keep" hidden></div>
       <form class="new" id="new"><input id="new-title" placeholder="いま取り組むチケット名" aria-label="チケット名" autocomplete="off" required><button class="solid">作る</button></form>
       <div id="folders" class="folders" role="group" aria-label="フォルダ"></div>
       <div class="tools"><input id="q" type="search" placeholder="探す" aria-label="チケットを探す" value="${esc(query)}">
         <select id="sort" aria-label="並べ替えの基準">${Object.entries(SORTS).map(([k, [name]]) => `<option value="${k}"${k === prefs.sort ? ' selected' : ''}>${name}</option>`).join('')}</select><button id="dir" data-act="direction"></button></div>
       <div id="hits"></div>
-      <details id="backup"><summary>バックアップ</summary><p class="sub">チケットとフォルダはこのブラウザの中だけに保存されます。別の端末へ移すときや、控えに使ってください。</p>
+      <details id="backup"><summary>データの保存と移行</summary><h2>自動保存</h2><div id="autosave"></div>
+        <h2>控えと移行</h2><p class="sub">別の端末やブラウザへ移すときは、移行元で${embedded ? 'データをコピー' : 'ファイルに保存（またはコピー）'}し、移行先で読み込みます。今あるチケットは消えません。同じチケットがあれば、新しい方が残ります。</p>
         <div class="row">${embedded ? '' : '<button data-act="export">ファイルに保存</button>'}<button data-act="copy-all">データをコピー</button><button data-act="import">ファイルから読み込む</button><input id="file" type="file" accept=".json,application/json" hidden></div>
         <textarea id="paste" rows="2" placeholder="コピーしたデータをここに貼り付け" aria-label="コピーしたデータ"></textarea><button data-act="paste">貼り付けたデータを読み込む</button></details>`;
-    paintHits();
+    paintHits(); paintKeep();
   }
   function paintHits() {
     const folders = store.folders(), all = store.all();
@@ -97,6 +104,54 @@
     $('#hits').innerHTML = (open.length ? rows(open, folders) : `<p class="sub">${q ? '進行中のチケットには見つかりません。' : '進行中のチケットはありません。'}</p>`)
       + (done.length ? `<details${q ? ' open' : ''}><summary>完了 ${done.length}件</summary>${rows(done, folders)}</details>` : '');
   }
+
+  // ---- 自動保存 ----
+  const time = d => `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  function paintSync() {
+    const bar = $('#sync'), s = sync.state;
+    bar.hidden = !['paused', 'error'].includes(s);
+    bar.classList.toggle('warn', s === 'error');
+    bar.innerHTML = s === 'paused' ? `<span>フォルダ「${esc(sync.folder)}」への自動保存を再開しますか？</span><button data-sync="resume">再開する</button>`
+      : s === 'error' ? `<span>${esc(sync.message)}。書いた内容はこのブラウザの中に残っています。</span><button data-sync="retry">やり直す</button><button data-sync="connect">保存先を選び直す</button>` : '';
+    paintKeep();
+  }
+  // 一覧画面の案内と、保存先の表示
+  function paintKeep() {
+    const tip = $('#keep'), box = $('#autosave');
+    if (!tip) return;
+    const s = sync ? sync.state : 'none', list = store.all(), week = 7 * 864e5;
+    const old = !sync && !embedded && list.length && Date.now() - Math.max(Date.parse(prefs.backupAt || 0), Math.min(...list.map(t => Date.parse(t.createdAt)))) > week;
+    tip.innerHTML = s === 'off' && list.length && !prefs.later ? '<p>チケットは、このブラウザの中だけにあります。パソコンのフォルダにも自動保存しておくと、履歴を消しても残ります。</p><div class="row"><button class="solid" data-sync="connect">保存先を選ぶ</button><button class="quiet" data-sync="later">あとで</button></div>'
+      : old ? '<p>1週間以上、控えを取っていません。履歴を消すとチケットも消えるので、ファイルに保存しておくと安心です。</p><div class="row"><button class="solid" data-act="export">ファイルに保存</button></div>' : '';
+    tip.hidden = !tip.innerHTML;
+    box.innerHTML = embedded ? '<p class="sub">チケットは、このブラウザの中だけに保存されます。</p>'
+      : !sync ? '<p class="sub">このブラウザは、フォルダへの自動保存に対応していません。パソコンのChromeかEdgeで使えます。チケットはこのブラウザの中だけにあるので、ときどき下のボタンで控えを取ってください。</p>'
+      : s === 'off' ? '<p class="sub">選んだフォルダに、書くたびに自動で保存します。履歴を消しても、同じフォルダを選び直せば元に戻ります。前に使ったフォルダを選ぶと、中のチケットを読み込みます。</p><button data-sync="connect">保存先を選ぶ</button><p class="sub">デスクトップやドキュメントそのものは選べないことがあります。その中に新しいフォルダを作って選んでください。</p>'
+      : `<p>${s === 'on' ? `フォルダ「${esc(sync.folder)}」の「${sync.FILE}」に自動保存しています（${time(sync.savedAt)} 保存）` : s === 'paused' ? `フォルダ「${esc(sync.folder)}」への自動保存は止まっています` : esc(sync.message)}</p><div class="row">${s === 'paused' ? '<button data-sync="resume">再開する</button>' : ''}<button data-sync="connect">保存先を変える</button><button class="quiet" data-sync="disconnect">自動保存をやめる</button></div>`;
+  }
+  // ファイルのほうが新しかったとき、画面に反映する
+  function merged(n) {
+    if (!ticket) { if ($('#hits')) paintHits(); return; }
+    const t = store.get(ticket.id);
+    if (!t) { go('#start'); toast('このチケットは別の画面で削除されました'); } else if (t.updatedAt > ticket.updatedAt) { ticket = t; viewTicket(); toast('保存先のファイルにある、新しい内容を反映しました'); }
+  }
+  const syncActions = {
+    async connect() {
+      const n = await sync.connect();
+      if (n) toast(n.added || n.updated ? `フォルダから${n.added + n.updated}件を読み込み、自動保存を始めました` : `${store.all().length}件のチケットを保存し、自動保存を始めました`);
+    },
+    async resume() { if (await sync.resume()) toast('自動保存を再開しました'); },
+    async retry() { if (!await sync.resume()) paintSync(); },
+    async disconnect() { await sync.disconnect(); setPrefs({ later: true }); paintKeep(); toast('自動保存をやめました。保存済みのファイルは残っています'); },
+    later() { setPrefs({ later: true }); paintKeep(); },
+  };
+  document.addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-sync]');
+    if (!b) return;
+    b.disabled = true;
+    try { await syncActions[b.dataset.sync](); } catch { toast('このフォルダは使えませんでした。別のフォルダを選んでください'); }
+    b.disabled = false;
+  });
 
   // ---- フォルダ ----
   function askName(title, value, done) {
@@ -412,6 +467,7 @@
       a.href = URL.createObjectURL(new Blob([store.exportJson()], { type: 'application/json' }));
       a.download = `思考の型-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      setPrefs({ backupAt: d.toISOString() }); paintKeep();
     },
     import: () => $('#file').click(),
     paste: () => runImport($('#paste').value),
@@ -544,4 +600,9 @@
 
   try { const n = store.migrate(); if (n) toast(`以前の記録${n}件を、カード形式に移しました`); } catch { warn('以前の記録を移せませんでした。元のデータは残っています。'); }
   route();
+  if (sync) {
+    sync.start();
+    // 閉じる前に書き終え、戻ってきたときは別の端末での変更を取り込む
+    document.addEventListener('visibilitychange', () => { if (document.hidden) sync.flush(); else if (sync.state === 'on') sync.touch(); });
+  }
 })();
